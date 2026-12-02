@@ -201,13 +201,13 @@ async function _collectChronicleEntries(chronicleIds) {
   return data || [];
 }
 
-async function _collectOwnMapMarkers(mapKeys = null) {
-  if (mapKeys && !mapKeys.length) return [];
+async function _collectOwnMapMarkers(layerIds = null) {
+  if (layerIds && !layerIds.length) return [];
   let query = sb.from('map_markers')
-    .select('id, x, y, name, description, color, map_key')
+    .select('id, x, y, name, description, color, map_key, map_layer_id')
     .eq('user_id', currentUser.id)
     .eq('universe_id', currentUniverse.id);
-  if (mapKeys) query = query.in('map_key', mapKeys);
+  if (layerIds) query = query.in('map_layer_id', layerIds);
   const { data, error } = await query;
   if (error) throw new Error(error.message || 'Erreur de chargement des marqueurs de carte');
   return data || [];
@@ -256,18 +256,18 @@ async function _gatherExportModel(exportContext = { scope: 'universe', campaign:
 
   const visibleOwnLayers = Object.values(mapOwnLayers || {})
     .filter(layer => !campaignScope || campaignScope.map.has(layer.id));
-  const ownMapKeys = [...new Set(visibleOwnLayers.map(layer => layer.map_key).filter(Boolean))];
-  const ownMarkers = await _collectOwnMapMarkers(ownMapKeys);
+  const ownLayerIds = [...new Set(visibleOwnLayers.map(layer => layer.id).filter(Boolean))];
+  const ownMarkers = await _collectOwnMapMarkers(ownLayerIds);
   const ownLayers = visibleOwnLayers.map(layer => ({
     layer,
-    markers: ownMarkers.filter(m => _normalizeMapKey(m.map_key) === _normalizeMapKey(layer.map_key)),
+    markers: ownMarkers.filter(m => m.map_layer_id === layer.id),
     source: 'owned'
   }));
   const followedLayers = Object.values(mapFollowedLayers || {})
     .filter(({ layer }) => !campaignScope || campaignScope.map.has(layer.id))
     .map(({ layer, markers }) => ({
       layer,
-      markers: Object.values(markers || {}).filter(m => _normalizeMapKey(m.map_key) === _normalizeMapKey(layer.map_key)),
+      markers: Object.values(markers || {}),
       source: 'followed'
     }));
 
@@ -341,10 +341,11 @@ async function _buildFullZip(model) {
   for (const item of model.mapItems) {
     const layer = item.layer || {};
     const mapLabel = (mapsConfig || []).find(m => m.key === layer.map_key)?.name || layer.map_key || 'default';
-    const name = _safeName(mapLabel, 'carte');
+    const layerLabel = layer.name?.trim() || (layer.is_default ? t('map_layer_default_name') : t('map_layer_unnamed'));
+    const name = _safeName(`${mapLabel}_${layerLabel}`, 'carte');
     const objDir = cartesDir.folder(`${name}_${layer.id || ''}`);
     const lines = [
-      `# ${mapLabel}`,
+      `# ${mapLabel} — ${layerLabel}`,
       '',
       `- Source: ${item.source === 'owned' ? 'propriétaire' : 'abonné'}`,
       ...(layer._owner_name ? [`- Propriétaire: ${layer._owner_name}`] : []),
@@ -492,10 +493,11 @@ function _buildMarkdownZip(model) {
     for (const item of model.mapItems) {
       const layer = item.layer || {};
       const mapLabel = (mapsConfig || []).find(m => m.key === layer.map_key)?.name || layer.map_key || 'default';
-      const name = _safeName(mapLabel, 'carte');
+      const layerLabel = layer.name?.trim() || (layer.is_default ? t('map_layer_default_name') : t('map_layer_unnamed'));
+      const name = _safeName(`${mapLabel}_${layerLabel}`, 'carte');
       const file = `${name}_${layer.id || ''}.md`;
       const lines = [
-        `# ${mapLabel}`,
+        `# ${mapLabel} — ${layerLabel}`,
         '',
         `- Source: ${item.source === 'owned' ? 'propriétaire' : 'abonné'}`,
         ...(layer._owner_name ? [`- Propriétaire: ${layer._owner_name}`] : []),
