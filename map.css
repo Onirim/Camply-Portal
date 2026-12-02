@@ -18,6 +18,7 @@
    BARRE D'OUTILS
    ══════════════════════════════════════════════════════════════ */
 .map-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -28,6 +29,10 @@
   z-index: 10;
   flex-wrap: wrap;
 }
+/* Le z-index de la barre crée un contexte qui enferme son menu sous les
+   marqueurs. Quand il est ouvert, laisser le panneau jouer au premier plan
+   avec son propre z-index, sans élever toute la barre. */
+.map-toolbar.layers-open { z-index: auto; }
 
 /* Groupe de boutons zoom */
 .map-zoom-group {
@@ -655,7 +660,7 @@
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 180;
+  z-index: 1000;
   width: min(390px, calc(100vw - 24px));
   max-height: min(70vh, 560px);
   overflow: auto;

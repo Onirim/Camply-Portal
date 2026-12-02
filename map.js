@@ -68,6 +68,7 @@ function resetMapState() {
   const legendBtn = document.getElementById('map-legend-btn');
   if (legendBtn) { legendBtn.classList.remove('active'); legendBtn.style.display = 'none'; }
   document.getElementById('map-layers-panel')?.classList.remove('open');
+  document.querySelector('.map-toolbar')?.classList.remove('layers-open');
   const layersBtn = document.getElementById('map-layers-btn');
   if (layersBtn) { layersBtn.classList.remove('active'); layersBtn.setAttribute('aria-expanded', 'false'); }
   const layersList = document.getElementById('map-layers-list');
@@ -996,6 +997,7 @@ function toggleMapLayersPanel() {
   const button = document.getElementById('map-layers-btn');
   if (!panel) return;
   const open = panel.classList.toggle('open');
+  document.querySelector('.map-toolbar')?.classList.toggle('layers-open', open);
   if (button) button.classList.toggle('active', open);
   if (button) button.setAttribute('aria-expanded', String(open));
 }
