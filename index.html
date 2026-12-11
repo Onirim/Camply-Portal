@@ -1431,6 +1431,34 @@
         <span id="map-visibility-label" data-i18n="map_public_private">Privé</span>
       </button>
 
+      <div class="map-layers-menu">
+        <button class="map-panel-btn" id="map-layers-btn" type="button"
+          onclick="toggleMapLayersPanel()" aria-expanded="false" aria-controls="map-layers-panel">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" width="14" height="14">
+            <path d="M8 1.5 14.5 5 8 8.5 1.5 5 8 1.5Z"/>
+            <path d="m2 8 6 3.2L14 8M2 11l6 3.2 6-3.2"/>
+          </svg>
+          <span data-i18n="map_layers_btn">Couches</span>
+        </button>
+        <div class="map-layers-panel" id="map-layers-panel">
+          <div class="map-layers-panel-heading">
+            <strong data-i18n="map_layers_title">Couches de marqueurs</strong>
+            <button type="button" class="map-layer-icon-btn" onclick="toggleMapLayersPanel()"
+              data-i18n="map_layers_close" data-i18n-attr="aria-label" aria-label="Fermer">×</button>
+          </div>
+          <p class="map-layers-hint" data-i18n="map_layers_hint">
+            Cochez les couches à afficher. « Utiliser » choisit celle qui recevra les prochains marqueurs.
+          </p>
+          <div id="map-layers-list" class="map-layers-list"></div>
+          <form id="map-layer-create-form" class="map-layer-create-form" onsubmit="createMapLayerFromForm(event)">
+            <input id="map-layer-name-input" type="text" maxlength="80"
+              data-i18n="map_layer_name_placeholder" data-i18n-attr="placeholder"
+              placeholder="Nom de la nouvelle couche" autocomplete="off">
+            <button type="submit" class="map-layer-add-btn" data-i18n="map_layer_add">Ajouter</button>
+          </form>
+        </div>
+      </div>
+
       <button class="map-panel-btn" id="map-legend-btn" onclick="toggleMapLegendPanel()" style="display:none">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="13" height="13">
           <circle cx="4" cy="4" r="2"/><circle cx="4" cy="12" r="2"/>

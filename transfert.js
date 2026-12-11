@@ -36,7 +36,11 @@ function _ownItemsOfType(type) {
   if (type === 'char') return Object.values(chars).map(c => ({ id: c._db_id, name: c.name || '—' }));
   if (type === 'chr')  return Object.values(chronicles).map(c => ({ id: c.id, name: c.title || '—' }));
   if (type === 'doc')  return Object.values(documents).map(d => ({ id: d.id, name: d.title || '—' }));
-  if (type === 'map')  return Object.values(mapOwnLayers || {}).map(l => ({ id: l.id, name: l.title || l.map_key || '—' }));
+  if (type === 'map')  return Object.values(mapOwnLayers || {}).map(l => {
+    const mapName = (mapsConfig || []).find(map => map.key === l.map_key)?.name || l.map_key || '—';
+    const layerName = l.name?.trim() || (l.is_default ? t('map_layer_default_name') : t('map_layer_unnamed'));
+    return { id: l.id, name: `${mapName} — ${layerName}` };
+  });
   return [];
 }
 
@@ -337,8 +341,7 @@ function _removeFromLocalStores(type, itemId) {
   } else if (type === 'doc') {
     delete documents[itemId]; delete docTagMap[itemId];
   } else if (type === 'map') {
-    const key = Object.keys(mapOwnLayers || {}).find(k => mapOwnLayers[k].id === itemId);
-    if (key) delete mapOwnLayers[key];
+    delete mapOwnLayers[itemId];
   }
 }
 

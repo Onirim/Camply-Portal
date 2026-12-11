@@ -18,6 +18,7 @@
    BARRE D'OUTILS
    ══════════════════════════════════════════════════════════════ */
 .map-toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -28,6 +29,10 @@
   z-index: 10;
   flex-wrap: wrap;
 }
+/* Le z-index de la barre crée un contexte qui enferme son menu sous les
+   marqueurs. Quand il est ouvert, laisser le panneau jouer au premier plan
+   avec son propre z-index, sans élever toute la barre. */
+.map-toolbar.layers-open { z-index: auto; }
 
 /* Groupe de boutons zoom */
 .map-zoom-group {
@@ -648,6 +653,75 @@
   border-color: var(--accent);
   color: var(--accent);
 }
+
+.map-layers-menu { position: relative; }
+.map-layers-panel {
+  display: none;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1000;
+  width: min(390px, calc(100vw - 24px));
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  padding: 14px;
+  color: var(--text);
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.32);
+}
+.map-layers-panel.open { display: block; }
+.map-layers-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.map-layers-panel-heading strong { font-family: var(--font-display); font-size: 13px; }
+.map-layers-hint { margin: 8px 0 12px; color: var(--text3); font-size: 11px; line-height: 1.45; }
+.map-layers-list { display: flex; flex-direction: column; gap: 6px; }
+.map-layers-empty { padding: 12px 4px; color: var(--text3); font-size: 12px; }
+.map-layer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.map-layer-row.selected { border-color: var(--accent); }
+.map-layer-row.hidden { opacity: 0.72; }
+.map-layer-row-main { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; cursor: pointer; }
+.map-layer-row-main input { accent-color: var(--accent); flex: 0 0 auto; }
+.map-layer-row-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.map-layer-row-title { overflow: hidden; color: var(--text); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.map-layer-row-meta { overflow: hidden; color: var(--text3); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.map-layer-row-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.map-layer-use-btn, .map-layer-icon-btn, .map-layer-add-btn {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text2);
+  background: var(--bg2);
+  font: inherit;
+  cursor: pointer;
+}
+.map-layer-use-btn { padding: 4px 7px; font-size: 10px; }
+.map-layer-use-btn.active { color: var(--accent); border-color: var(--accent); }
+.map-layer-icon-btn { width: 25px; height: 25px; padding: 0; font-size: 15px; line-height: 1; }
+.map-layer-icon-btn:hover, .map-layer-use-btn:hover, .map-layer-add-btn:hover { border-color: var(--accent); color: var(--accent); }
+.map-layer-icon-btn.danger:hover { border-color: var(--danger, #d66); color: var(--danger, #d66); }
+.map-layer-create-form { display: flex; gap: 6px; margin-top: 12px; }
+.map-layer-create-form input {
+  min-width: 0;
+  flex: 1;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--bg);
+  font: inherit;
+  font-size: 11px;
+}
+.map-layer-create-form input:focus { outline: none; border-color: var(--accent); }
+.map-layer-add-btn { padding: 6px 9px; font-size: 11px; white-space: nowrap; }
+.map-visibility-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
 /* Switch public/privé de la couche de marqueurs */
 .map-visibility-btn {

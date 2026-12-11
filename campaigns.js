@@ -125,7 +125,7 @@ async function loadPublicObjectOptions() {
     sb.from('characters').select('id, name, user_id').eq('universe_id', currentUniverse.id).eq('is_public', true).in('user_id', memberIds),
     sb.from('chronicles').select('id, title, user_id').eq('universe_id', currentUniverse.id).eq('is_public', true).in('user_id', memberIds),
     sb.from('documents').select('id, title, user_id').eq('universe_id', currentUniverse.id).eq('is_public', true).in('user_id', memberIds),
-    sb.from('map_layers').select('id, map_key, user_id').eq('universe_id', currentUniverse.id).eq('is_public', true).in('user_id', memberIds),
+    sb.from('map_layers').select('id, map_key, user_id, name, is_default').eq('universe_id', currentUniverse.id).eq('is_public', true).in('user_id', memberIds),
     sb.from('maps').select('map_key, name').eq('universe_id', currentUniverse.id),
   ]);
 
@@ -140,7 +140,11 @@ async function loadPublicObjectOptions() {
     chronicle: toOptions(chrs, 'title'),
     document:  toOptions(docs, 'title'),
     map: (maps.data || [])
-      .map(r => ({ id: r.id, label: mapNameByKey[r.map_key] || r.map_key || '?', owner: ownerMap[r.user_id] || '?' }))
+      .map(r => ({
+        id: r.id,
+        label: `${mapNameByKey[r.map_key] || r.map_key || '?'} — ${r.name?.trim() || (r.is_default ? t('map_layer_default_name') : t('map_layer_unnamed'))}`,
+        owner: ownerMap[r.user_id] || '?',
+      }))
       .sort((a, b) => a.label.localeCompare(b.label)),
   };
 }

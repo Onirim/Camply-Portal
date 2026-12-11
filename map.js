@@ -7,7 +7,9 @@
 let currentMapKey     = null; // clé de la carte affichée
 let mapMarkers        = {};   // id → marker (propres, carte courante seulement)
 let mapFollowedLayers = {};   // layerId → { layer, markers: {id→marker} }
-let mapOwnLayers      = {};   // map_key → layer
+let mapOwnLayers      = {};   // layerId → layer
+let mapLayerVisibility = {};  // layerId → false when hidden in this browser
+let mapActiveLayerByMapKey = {}; // map_key → layerId | null
 let mapLoaded         = false;
 let mapAccessByKey    = {};
 let mapColorFilter = {};   // mapKey → Set des couleurs masquées
@@ -46,6 +48,8 @@ function resetMapState() {
   mapMarkers        = {};
   mapFollowedLayers = {};
   mapOwnLayers      = {};
+  mapLayerVisibility = {};
+  mapActiveLayerByMapKey = {};
   mapAccessByKey    = {};
   mapColorFilter    = {};
   mapsConfig        = [];
@@ -63,6 +67,12 @@ function resetMapState() {
   if (legendPanel) { legendPanel.classList.remove('open'); legendPanel.innerHTML = ''; }
   const legendBtn = document.getElementById('map-legend-btn');
   if (legendBtn) { legendBtn.classList.remove('active'); legendBtn.style.display = 'none'; }
+  document.getElementById('map-layers-panel')?.classList.remove('open');
+  document.querySelector('.map-toolbar')?.classList.remove('layers-open');
+  const layersBtn = document.getElementById('map-layers-btn');
+  if (layersBtn) { layersBtn.classList.remove('active'); layersBtn.setAttribute('aria-expanded', 'false'); }
+  const layersList = document.getElementById('map-layers-list');
+  if (layersList) layersList.innerHTML = '';
   if (_mapCanvas) {
     _mapCanvas.querySelector('img.map-image')?.remove();
     _mapCanvas.querySelector('.map-image-error')?.remove();
@@ -73,6 +83,7 @@ function resetMapState() {
 /** Recharge la config des cartes et met à jour l'affichage courant (appelé après un ajout/édition/suppression dans Configuration > Cartes). */
 async function refreshMapsConfigAndRerender() {
   await _loadMapsConfig();
+  if (currentUser) await loadAllOwnLayersFromDB();
   _recomputeMapAccess();
   if (!mapLoaded) return;
   _buildMapSelector();
@@ -90,6 +101,7 @@ async function refreshMapsConfigAndRerender() {
   if (currentMapKey) _buildMapImage();
   _renderAllMarkers();
   _renderVisibilityToggle();
+  _renderMapLayerPanel();
   _renderMapAccessState();
   _renderMapLegend();
 }
@@ -122,7 +134,56 @@ function _getCurrentMapConfig() {
 
 /** Retourne la couche (layer) de l'utilisateur pour la carte courante. */
 function _ownLayer() {
-  return mapOwnLayers[currentMapKey] || null;
+  const layers = _ownLayersForMap();
+  if (!layers.length) return null;
+  if (Object.prototype.hasOwnProperty.call(mapActiveLayerByMapKey, currentMapKey)) {
+    const activeId = mapActiveLayerByMapKey[currentMapKey];
+    return activeId ? layers.find(layer => layer.id === activeId) || layers.find(layer => layer.is_default) || layers[0] : null;
+  }
+  return layers.find(layer => layer.is_default) || layers[0];
+}
+
+function _ownLayersForMap(mapKey = currentMapKey) {
+  return Object.values(mapOwnLayers || {})
+    .filter(layer => _normalizeMapKey(layer.map_key) === _normalizeMapKey(mapKey))
+    .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0)
+      || Number(!!b.is_default) - Number(!!a.is_default));
+}
+
+function _layerPreferencesKey() {
+  if (!currentUser?.id || !currentUniverse?.id) return null;
+  return `camply.map-layer-preferences.${currentUser.id}.${currentUniverse.id}`;
+}
+
+function _loadMapLayerPreferences() {
+  mapLayerVisibility = {};
+  mapActiveLayerByMapKey = {};
+  const key = _layerPreferencesKey();
+  if (!key) return;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    mapLayerVisibility = saved.visibility && typeof saved.visibility === 'object' ? saved.visibility : {};
+    mapActiveLayerByMapKey = saved.active && typeof saved.active === 'object' ? saved.active : {};
+  } catch (_) { /* Préférences locales invalides : revenir aux valeurs par défaut. */ }
+}
+
+function _saveMapLayerPreferences() {
+  const key = _layerPreferencesKey();
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify({
+      visibility: mapLayerVisibility,
+      active: mapActiveLayerByMapKey,
+    }));
+  } catch (_) { /* Le stockage local peut être désactivé par le navigateur. */ }
+}
+
+function _isLayerVisible(layerId) {
+  return mapLayerVisibility[layerId] !== false;
+}
+
+function _layerDisplayName(layer) {
+  return layer?.name?.trim() || (layer?.is_default ? t('map_layer_default_name') : t('map_layer_unnamed'));
 }
 
 
@@ -300,7 +361,7 @@ function _recomputeMapAccess() {
   }
 
   const granted = new Set();
-  Object.keys(mapOwnLayers || {}).forEach(k => granted.add(_normalizeMapKey(k)));
+  Object.values(mapOwnLayers || {}).forEach(layer => granted.add(_normalizeMapKey(layer.map_key)));
   Object.values(mapFollowedLayers || {}).forEach(({ layer }) => {
     granted.add(_normalizeMapKey(layer?.map_key));
   });
@@ -357,6 +418,8 @@ async function initMap() {
   if (mapLoaded) return; // déjà initialisé, les événements sont en place
 
   if (!currentMapKey) currentMapKey = maps[0].key;
+
+  _loadMapLayerPreferences();
 
   _buildMapSelector();
   _bindMapEvents();
@@ -510,23 +573,10 @@ async function switchMap(key) {
 
   // Recharge les marqueurs propres pour la nouvelle carte
   await loadMapMarkersFromDB();
-
-  // Ré-affiche les marqueurs suivis (filtrés par la nouvelle carte).
-  // Un MJ ou propriétaire peut aussi modifier ceux des couches partagées.
-  const canEditShared = isUniverseGM();
-  Object.values(mapFollowedLayers).forEach(({ layer, markers }) => {
-    if (_normalizeMapKey(layer.map_key) !== currentMapKey) return;
-    Object.values(markers)
-      .filter(m => _isMarkerOnCurrentMap(m))
-      .forEach(m => _renderMarker(m, canEditShared));
-  });
-
-  // Ré-affiche les marqueurs propres
-  Object.values(mapMarkers).filter(m => _isMarkerOnCurrentMap(m)).forEach(m => _renderMarker(m, true));
-  _updateMarkerCount();
-  _renderPermanentLabels();
+  _renderAllMarkers();
 
   _renderVisibilityToggle();
+  _renderMapLayerPanel();
   _renderMapAccessState();
   _renderMapLegend();
 }
@@ -773,7 +823,7 @@ async function loadMapMarkersFromDB() {
     return;
   }
   const { data, error } = await sb.from('map_markers')
-    .select('id, x, y, name, description, color, map_key, linked_type, linked_id')
+    .select('id, x, y, name, description, color, map_key, map_layer_id, linked_type, linked_id')
     .eq('user_id', currentUser.id)
     .eq('map_key', currentMapKey)
     .eq('universe_id', currentUniverse.id)
@@ -781,11 +831,14 @@ async function loadMapMarkersFromDB() {
   mapMarkers = {};
   if (error) { console.error('Erreur marqueurs:', error); return; }
   (data || []).forEach(m => { mapMarkers[m.id] = { ...m, map_key: _normalizeMapKey(m.map_key) }; });
+  _renderMapLayerPanel();
 }
 
 /** Retrouve un marqueur (propre ou dans une couche suivie) et son store d'origine. */
 function _findMarkerContext(markerId) {
-  if (mapMarkers[markerId]) return { marker: mapMarkers[markerId], own: true };
+  if (mapMarkers[markerId]) {
+    return { marker: mapMarkers[markerId], own: true, layer: mapOwnLayers[mapMarkers[markerId].map_layer_id] };
+  }
   for (const entry of Object.values(mapFollowedLayers)) {
     if (entry.markers[markerId]) return { marker: entry.markers[markerId], own: false, followedEntry: entry };
   }
@@ -794,9 +847,11 @@ function _findMarkerContext(markerId) {
 
 async function _saveMarkerToDB(payload, ctx) {
   if (ctx.mode === 'add') {
+    const layer = _ownLayer();
+    if (!layer) { showToast(t('map_layer_select_for_markers')); return; }
     const { data, error } = await sb.from('map_markers')
-      .insert({ ...payload, user_id: currentUser.id, map_key: currentMapKey, universe_id: currentUniverse.id })
-      .select('id, x, y, name, description, color, map_key, linked_type, linked_id').single();
+      .insert({ ...payload, map_layer_id: layer.id, user_id: currentUser.id, map_key: currentMapKey, universe_id: currentUniverse.id })
+      .select('id, x, y, name, description, color, map_key, map_layer_id, linked_type, linked_id').single();
     if (error) { showToast(t('map_toast_error')); return; }
     mapMarkers[data.id] = data;
     _renderMarker(data, true);
@@ -810,7 +865,7 @@ async function _saveMarkerToDB(payload, ctx) {
     const existing = _findMarkerContext(ctx.id);
     const { data, error } = await sb.from('map_markers')
       .update(payload).eq('id', ctx.id).eq('universe_id', currentUniverse.id)
-      .select('id, x, y, name, description, color, map_key, linked_type, linked_id').single();
+      .select('id, x, y, name, description, color, map_key, map_layer_id, linked_type, linked_id').single();
     if (error) { showToast(t('map_toast_error')); return; }
     if (existing && !existing.own) {
       existing.followedEntry.markers[data.id] = data;
@@ -843,66 +898,265 @@ async function deleteMapMarker(id) {
 /** Charge toutes les couches (propres + partagées via campagne), toutes cartes confondues. */
 async function loadAllOwnLayersFromDB() {
   if (!currentUser) return;
-  const { data: layers, error } = await sb.from('map_layers')
-    .select('id, is_public, user_id, map_key')
-    .eq('universe_id', currentUniverse.id);
-  if (error) { console.error('Erreur chargement couches:', error); return; }
+  const loadLayers = async () => {
+    const { data, error } = await sb.from('map_layers')
+      .select('id, name, is_default, sort_order, is_public, user_id, map_key, universe_id')
+      .eq('universe_id', currentUniverse.id);
+    if (error) { console.error('Erreur chargement couches:', error); return null; }
+    return data || [];
+  };
 
-  const ownerIds = [...new Set((layers || []).filter(l => l.user_id !== currentUser.id).map(l => l.user_id))];
+  let layers = await loadLayers();
+  if (!layers) return;
+  const ownerIds = [...new Set(layers.filter(l => l.user_id !== currentUser.id).map(l => l.user_id))];
   let ownerMap = {};
   if (ownerIds.length) {
     const { data: profiles } = await sb.from('profiles').select('id, username').in('id', ownerIds);
     (profiles || []).forEach(p => { ownerMap[p.id] = p.username; });
   }
 
-  mapOwnLayers = {};
-  mapFollowedLayers = {};
-  for (const layer of (layers || [])) {
-    if (layer.user_id === currentUser.id) {
-      mapOwnLayers[layer.map_key] = layer;
-      continue;
+  const rebuildLayerStores = rows => {
+    mapOwnLayers = {};
+    mapFollowedLayers = {};
+    for (const layer of rows) {
+      if (layer.user_id === currentUser.id) mapOwnLayers[layer.id] = layer;
+      else mapFollowedLayers[layer.id] = {
+        layer: { ...layer, _owner_name: ownerMap[layer.user_id] || '?' },
+        markers: {},
+      };
     }
-    const { data: markers } = await sb.from('map_markers')
-      .select('id, x, y, name, description, color, map_key, linked_type, linked_id')
-      .eq('user_id', layer.user_id).eq('universe_id', currentUniverse.id);
-    mapFollowedLayers[layer.id] = {
-      layer: { ...layer, _owner_name: ownerMap[layer.user_id] || '?' },
-      markers: Object.fromEntries((markers || []).map(m => [m.id, { ...m, map_key: _normalizeMapKey(m.map_key) }])),
-    };
+  };
+
+  rebuildLayerStores(layers);
+  _recomputeMapAccess();
+
+  // Crée sans action manuelle la couche personnelle pour chaque carte
+  // accessible qui n'en possède pas encore.
+  const missingDefaults = (mapsConfig || []).filter(map =>
+    _canAccessMap(map.key) && !_ownLayersForMap(map.key).some(layer => layer.is_default)
+  );
+  if (missingDefaults.length) {
+    const { error: insertError } = await sb.from('map_layers').insert(missingDefaults.map((map, index) => ({
+      user_id: currentUser.id,
+      universe_id: currentUniverse.id,
+      map_key: map.key,
+      name: '',
+      is_default: true,
+      is_public: false,
+      sort_order: index,
+    })));
+    if (insertError && insertError.code !== '23505') console.error('Erreur création des couches par défaut:', insertError);
+    layers = await loadLayers();
+    if (!layers) return;
+    rebuildLayerStores(layers);
+  }
+
+  const followedIds = Object.keys(mapFollowedLayers);
+  if (followedIds.length) {
+    const { data: markers, error: markerError } = await sb.from('map_markers')
+      .select('id, x, y, name, description, color, map_key, map_layer_id, user_id, linked_type, linked_id')
+      .eq('universe_id', currentUniverse.id)
+      .in('map_layer_id', followedIds);
+    if (markerError) console.error('Erreur chargement des marqueurs partagés:', markerError);
+    (markers || []).forEach(marker => {
+      const entry = mapFollowedLayers[marker.map_layer_id];
+      if (entry) entry.markers[marker.id] = { ...marker, map_key: _normalizeMapKey(marker.map_key) };
+    });
   }
   _recomputeMapAccess();
+  _renderMapLayerPanel();
 }
 
 async function toggleMapLayerPublic() {
-  const pub     = !(_ownLayer()?.is_public || false);
-  const payload = { is_public: pub };
-
   const layer = _ownLayer();
-  if (layer?.id) {
-    const { data, error } = await sb.from('map_layers')
-      .update(payload).eq('id', layer.id).eq('universe_id', currentUniverse.id)
-      .select('id, is_public, map_key').single();
-    if (error) { showToast(t('map_toast_error')); return; }
-    mapOwnLayers[data.map_key] = data;
-  } else {
-    const { data, error } = await sb.from('map_layers')
-      .insert({ ...payload, user_id: currentUser.id, map_key: currentMapKey, universe_id: currentUniverse.id })
-      .select('id, is_public, map_key').single();
-    if (error) { showToast(t('map_toast_error')); return; }
-    mapOwnLayers[data.map_key] = data;
-  }
+  if (!layer) { showToast(t('map_layer_select_for_markers')); return; }
+  const pub     = !layer.is_public;
+  const payload = { is_public: pub };
+  const { data, error } = await sb.from('map_layers')
+    .update(payload).eq('id', layer.id).eq('universe_id', currentUniverse.id)
+    .select('id, name, is_default, sort_order, is_public, user_id, map_key, universe_id').single();
+  if (error) { showToast(t('map_toast_error')); return; }
+  mapOwnLayers[data.id] = data;
   _renderVisibilityToggle();
+  _renderMapLayerPanel();
   _recomputeMapAccess();
   _refreshMapSelectorAccess();
   showToast(pub ? t('map_toast_now_public') : t('map_toast_now_private'));
   _ensureCurrentMapImage();
   _renderMapAccessState();
-  showToast(t('map_toast_saved'));
+  _renderAllMarkers();
 }
 
 /** Précharge les couches carte (propres + partagées) même hors vue Carte. */
 async function ensureMapLayersCacheLoaded() {
   await loadAllOwnLayersFromDB();
+}
+
+function toggleMapLayersPanel() {
+  const panel = document.getElementById('map-layers-panel');
+  const button = document.getElementById('map-layers-btn');
+  if (!panel) return;
+  const open = panel.classList.toggle('open');
+  document.querySelector('.map-toolbar')?.classList.toggle('layers-open', open);
+  if (button) button.classList.toggle('active', open);
+  if (button) button.setAttribute('aria-expanded', String(open));
+}
+
+function _renderMapLayerPanel() {
+  const list = document.getElementById('map-layers-list');
+  if (!list) return;
+  const own = _ownLayersForMap();
+  const followed = Object.values(mapFollowedLayers || {})
+    .filter(({ layer }) => _normalizeMapKey(layer.map_key) === _normalizeMapKey(currentMapKey))
+    .sort((a, b) => Number(a.layer.sort_order || 0) - Number(b.layer.sort_order || 0));
+  const active = _ownLayer();
+  const rows = [
+    ...followed.map(({ layer, markers }) => ({ layer, markers, own: false })),
+    ...own.map(layer => ({
+      layer,
+      markers: Object.values(mapMarkers || {}).filter(marker => marker.map_layer_id === layer.id),
+      own: true,
+    })),
+  ];
+
+  if (!rows.length) {
+    list.innerHTML = `<div class="map-layers-empty">${t('map_layers_empty')}</div>`;
+    return;
+  }
+
+  list.innerHTML = rows.map(({ layer, markers, own: isOwn }) => {
+    const isActive = isOwn && active?.id === layer.id;
+    const owner = isOwn ? t('map_layer_you') : `${t('followed_owner_prefix')}${esc(layer._owner_name || '?')}`;
+    const count = Object.values(markers || {}).filter(marker => _isMarkerOnCurrentMap(marker)).length;
+    return `
+      <div class="map-layer-row${isActive ? ' selected' : ''}${_isLayerVisible(layer.id) ? '' : ' hidden'}">
+        <label class="map-layer-row-main">
+          <input type="checkbox" ${_isLayerVisible(layer.id) ? 'checked' : ''}
+            aria-label="${esc(ti('map_layer_toggle_visibility', { name: _layerDisplayName(layer) }))}"
+            onchange="setMapLayerVisible('${layer.id}', this.checked)">
+          <span class="map-layer-row-copy">
+            <span class="map-layer-row-title">${esc(_layerDisplayName(layer))}</span>
+            <span class="map-layer-row-meta">${owner} · ${ti(count === 1 ? 'map_marker_count_one' : 'map_marker_count_many', { n: count }).replace(/<[^>]*>/g, '')}</span>
+          </span>
+        </label>
+        <div class="map-layer-row-actions">
+          ${isOwn ? `<button type="button" class="map-layer-use-btn${isActive ? ' active' : ''}"
+            onclick="selectActiveMapLayer('${layer.id}')">${t(isActive ? 'map_layer_active' : 'map_layer_use')}</button>` : ''}
+          ${isOwn ? `<button type="button" class="map-layer-icon-btn" title="${esc(t('map_layer_rename'))}"
+            aria-label="${esc(t('map_layer_rename'))}" onclick="renameMapLayer('${layer.id}')">✎</button>` : ''}
+          ${isOwn && !layer.is_default ? `<button type="button" class="map-layer-icon-btn danger" title="${esc(t('map_layer_delete'))}"
+            aria-label="${esc(t('map_layer_delete'))}" onclick="deleteMapLayer('${layer.id}')">×</button>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function setMapLayerVisible(layerId, visible) {
+  mapLayerVisibility[layerId] = !!visible;
+  const active = _ownLayer();
+  if (!visible && active?.id === layerId) {
+    const fallback = _ownLayersForMap().find(layer => layer.id !== layerId && _isLayerVisible(layer.id));
+    mapActiveLayerByMapKey[currentMapKey] = fallback?.id || null;
+  } else if (visible && !active && mapOwnLayers[layerId]) {
+    mapActiveLayerByMapKey[currentMapKey] = layerId;
+  }
+  _saveMapLayerPreferences();
+  if (!visible && mapOpenPopup) {
+    const context = _findMarkerContext(mapOpenPopup.id);
+    if (context?.marker?.map_layer_id === layerId) _closePopup();
+  }
+  _renderAllMarkers();
+  _renderMapLayerPanel();
+  _renderVisibilityToggle();
+}
+
+function selectActiveMapLayer(layerId) {
+  const layer = mapOwnLayers[layerId];
+  if (!layer || _normalizeMapKey(layer.map_key) !== _normalizeMapKey(currentMapKey)) return;
+  mapLayerVisibility[layerId] = true;
+  mapActiveLayerByMapKey[currentMapKey] = layerId;
+  _saveMapLayerPreferences();
+  _renderAllMarkers();
+  _renderMapLayerPanel();
+  _renderVisibilityToggle();
+}
+
+async function createMapLayerFromForm(event) {
+  event?.preventDefault();
+  if (!currentUser || !_canAccessMap()) return;
+  const input = document.getElementById('map-layer-name-input');
+  const name = input?.value.trim() || '';
+  if (!name) { input?.focus(); return; }
+  if (name.length > 80) { showToast(t('map_layer_name_too_long')); return; }
+  if (_ownLayersForMap().some(layer => _layerDisplayName(layer).toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    showToast(t('map_layer_name_exists'));
+    input.focus();
+    return;
+  }
+
+  const sortOrder = _ownLayersForMap().reduce((max, layer) => Math.max(max, Number(layer.sort_order || 0)), -1) + 1;
+  const { data, error } = await sb.from('map_layers').insert({
+    user_id: currentUser.id,
+    universe_id: currentUniverse.id,
+    map_key: currentMapKey,
+    name,
+    is_default: false,
+    is_public: false,
+    sort_order: sortOrder,
+  }).select('id, name, is_default, sort_order, is_public, user_id, map_key, universe_id').single();
+  if (error) { showToast(t('map_toast_error')); return; }
+
+  mapOwnLayers[data.id] = data;
+  mapLayerVisibility[data.id] = true;
+  mapActiveLayerByMapKey[currentMapKey] = data.id;
+  _saveMapLayerPreferences();
+  if (input) input.value = '';
+  _renderAllMarkers();
+  _renderMapLayerPanel();
+  _renderVisibilityToggle();
+  showToast(t('map_layer_created'));
+}
+
+async function renameMapLayer(layerId) {
+  const layer = mapOwnLayers[layerId];
+  if (!layer) return;
+  const suggested = _layerDisplayName(layer);
+  const name = prompt(t('map_layer_rename_prompt'), suggested)?.trim();
+  if (!name || name === (layer.name || '').trim()) return;
+  if (name.length > 80) { showToast(t('map_layer_name_too_long')); return; }
+  if (_ownLayersForMap(layer.map_key).some(other => other.id !== layerId
+    && _layerDisplayName(other).toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    showToast(t('map_layer_name_exists'));
+    return;
+  }
+  const { data, error } = await sb.from('map_layers').update({ name })
+    .eq('id', layerId).eq('universe_id', currentUniverse.id)
+    .select('id, name, is_default, sort_order, is_public, user_id, map_key, universe_id').single();
+  if (error) { showToast(t('map_toast_error')); return; }
+  mapOwnLayers[layerId] = data;
+  _renderMapLayerPanel();
+  _renderVisibilityToggle();
+}
+
+async function deleteMapLayer(layerId) {
+  const layer = mapOwnLayers[layerId];
+  if (!layer || layer.is_default) return;
+  if (!confirm(ti('map_layer_delete_confirm', { name: _layerDisplayName(layer) }))) return;
+  const { error } = await sb.from('map_layers').delete()
+    .eq('id', layerId).eq('user_id', currentUser.id).eq('universe_id', currentUniverse.id);
+  if (error) { showToast(t('map_toast_error')); return; }
+
+  delete mapOwnLayers[layerId];
+  delete mapLayerVisibility[layerId];
+  for (const [markerId, marker] of Object.entries(mapMarkers)) {
+    if (marker.map_layer_id === layerId) delete mapMarkers[markerId];
+  }
+  if (mapActiveLayerByMapKey[currentMapKey] === layerId) delete mapActiveLayerByMapKey[currentMapKey];
+  _saveMapLayerPreferences();
+  _closePopup();
+  _renderAllMarkers();
+  _renderMapLayerPanel();
+  _renderVisibilityToggle();
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -915,24 +1169,27 @@ function _renderAllMarkers() {
   _renderMapAccessState();
   if (!_canAccessMap()) return;
 
-  // Couches suivies en dessous : seulement celles de la carte courante.
-  // Un MJ de l'univers peut éditer les marqueurs des couches partagées.
+  // Les couches partagées sont rendues dessous les couches personnelles.
   const canEditShared = isUniverseGM();
   Object.values(mapFollowedLayers).forEach(({ layer, markers }) => {
-    if (_normalizeMapKey(layer.map_key) !== currentMapKey) return;
+    if (_normalizeMapKey(layer.map_key) !== currentMapKey || !_isLayerVisible(layer.id)) return;
     Object.values(markers)
       .filter(m => _isMarkerOnCurrentMap(m))
       .forEach(m => _renderMarker(m, canEditShared));
   });
 
-  // Marqueurs propres par-dessus (déjà filtrés par loadMapMarkersFromDB)
-  Object.values(mapMarkers).filter(m => _isMarkerOnCurrentMap(m)).forEach(m => _renderMarker(m, true));
+  Object.values(mapMarkers)
+    .filter(m => _isMarkerOnCurrentMap(m) && _isLayerVisible(m.map_layer_id))
+    .sort((a, b) => Number(mapOwnLayers[a.map_layer_id]?.sort_order || 0) - Number(mapOwnLayers[b.map_layer_id]?.sort_order || 0))
+    .forEach(m => _renderMarker(m, true));
   _updateMarkerCount();
   _renderPermanentLabels();
+  _renderMapLayerPanel();
 }
 
 function _renderMarker(m, owned) {
   if (!_mapViewport || !_isMarkerOnCurrentMap(m)) return;
+  if (!_isLayerVisible(m.map_layer_id)) return;
   if (!_isColorVisible(m.color)) return;
   const size = MAP_CONFIG.markerSize;
 
@@ -941,6 +1198,7 @@ function _renderMarker(m, owned) {
   el.className = 'map-marker'
     + (getMarkerShapeDef(shape).anchor === 'center' ? ' map-marker--anchor-center' : '');
   el.id        = 'marker-' + m.id;
+  el.dataset.layerId = m.map_layer_id || '';
   el.dataset.rx = String(m.x);
   el.dataset.ry = String(m.y);
   _positionMarkerElement(el, m.x, m.y);
@@ -960,6 +1218,7 @@ function _renderMarker(m, owned) {
 
 function _refreshMarkerDOM(m) {
   const el = document.getElementById('marker-' + m.id);
+  if (!_isLayerVisible(m.map_layer_id)) { el?.remove(); return; }
   if (!el) { _renderMarker(m, true); return; }
   // La couleur peut avoir changé, et avec elle la forme associée :
   // on régénère le SVG plutôt que de retoucher le fill.
@@ -998,9 +1257,9 @@ function _updateMarkerCount() {
   const el = document.getElementById('map-marker-count');
   if (!el) return;
   const own      = Object.values(mapMarkers)
-    .filter(m => _isMarkerOnCurrentMap(m) && _isColorVisible(m.color)).length;
+    .filter(m => _isMarkerOnCurrentMap(m) && _isLayerVisible(m.map_layer_id) && _isColorVisible(m.color)).length;
   const followed = Object.values(mapFollowedLayers)
-    .filter(({ layer }) => _normalizeMapKey(layer.map_key) === currentMapKey)
+    .filter(({ layer }) => _normalizeMapKey(layer.map_key) === currentMapKey && _isLayerVisible(layer.id))
     .reduce((acc, { markers }) =>
       acc + Object.values(markers)
         .filter(m => _isMarkerOnCurrentMap(m) && _isColorVisible(m.color)).length, 0);
@@ -1039,9 +1298,15 @@ function _openMarkerLinkedObject(type, id) {
 function _openPopup(markerId, owned) {
   let m = mapMarkers[markerId];
   let ownerName = null;
+  let layerName = m ? _layerDisplayName(mapOwnLayers[m.map_layer_id]) : null;
   if (!m) {
     for (const { layer, markers } of Object.values(mapFollowedLayers)) {
-      if (markers[markerId]) { m = markers[markerId]; ownerName = layer._owner_name; break; }
+      if (markers[markerId]) {
+        m = markers[markerId];
+        ownerName = layer._owner_name;
+        layerName = _layerDisplayName(layer);
+        break;
+      }
     }
   }
   if (!m) return;
@@ -1065,7 +1330,7 @@ function _openPopup(markerId, owned) {
         ${_linkedTypeIcon(m.linked_type)} ${esc(_linkedObjectName(m.linked_type, m.linked_id) || t('map_popup_link_' + m.linked_type))}
       </a>
     </div>` : ''}
-    ${ownerName ? `<div class="map-popup-owner">${t('followed_owner_prefix')}${esc(ownerName)}</div>` : ''}
+    ${layerName ? `<div class="map-popup-owner">${ownerName ? `${t('followed_owner_prefix')}${esc(ownerName)} · ` : ''}${esc(layerName)}</div>` : ''}
     ${owned ? `
     <div class="map-popup-actions">
       <button class="map-popup-edit-btn"
@@ -1245,10 +1510,14 @@ document.addEventListener('keydown', e => {
 function _renderVisibilityToggle() {
   const btn = document.getElementById('map-visibility-btn');
   if (!btn) return;
-  const isPublic = _ownLayer()?.is_public || false;
+  const layer = _ownLayer();
+  const isPublic = !!layer?.is_public;
+  btn.disabled = !layer;
   btn.classList.toggle('public', isPublic);
   btn.querySelector('.pub-toggle-track')?.classList.toggle('on', isPublic);
-  btn.title = isPublic ? t('map_visibility_title_public') : t('map_visibility_title_private');
+  btn.title = !layer
+    ? t('map_layer_select_for_markers')
+    : `${isPublic ? t('map_visibility_title_public') : t('map_visibility_title_private')} ${_layerDisplayName(layer)}`;
   const label = document.getElementById('map-visibility-label');
   if (label) label.textContent = isPublic ? t('map_public_active') : t('map_public_private');
 }
