@@ -271,19 +271,6 @@
   filter: drop-shadow(0 3px 8px rgba(0,0,0,0.8)) brightness(1.15);
   z-index: 20;
 }
-.map-marker--draggable { cursor: pointer; }
-.map-marker--hold-pending { cursor: progress; }
-.map-marker--drag-ready {
-  cursor: grab;
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-  filter: drop-shadow(0 3px 10px rgba(0,0,0,.9)) brightness(1.18);
-}
-.map-marker--dragging {
-  cursor: grabbing;
-  z-index: 30;
-  filter: drop-shadow(0 5px 12px rgba(0,0,0,.9)) brightness(1.2);
-}
 .map-marker--move-source { opacity: .55; }
 .map-marker-placement-mode .map-marker { cursor: crosshair; }
 /* Formes sans pointe basse (cercle, losange, etc.) : c'est le centre

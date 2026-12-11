@@ -44,7 +44,6 @@ async function _loadMapsConfig() {
 
 /** Réinitialise entièrement l'état du module carte (appelé lors d'un changement d'univers, pour éviter d'afficher les cartes/marqueurs de l'univers précédent). */
 function resetMapState() {
-  mapMarkerDrag = null;
   mapMoveMode = null;
   mapMarkerMoveSaving.clear();
   _mapViewport?.classList.remove('map-marker-placement-mode');
@@ -116,11 +115,8 @@ let mapTransform = { x: 0, y: 0, scale: 1 };
 
 // État du drag (pan)
 let mapDrag = { active: false, startX: 0, startY: 0, originX: 0, originY: 0, moved: false };
-let mapMarkerDrag = null;
 let mapMoveMode = null;
 let mapMarkerMoveSaving = new Set();
-const MAP_MARKER_HOLD_MS = 3000;
-const MAP_MARKER_HOLD_MOVE_TOLERANCE = 6;
 
 // Popup ouverte : { id, owned } | null
 let mapOpenPopup = null;
@@ -752,44 +748,6 @@ function _bindMapEvents() {
   });
 
   window.addEventListener('mousemove', e => {
-    if (mapMarkerDrag) {
-      const drag = mapMarkerDrag;
-      const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
-      if (!drag.ready) {
-        if (Math.hypot(dx, dy) <= MAP_MARKER_HOLD_MOVE_TOLERANCE) return;
-        clearTimeout(drag.holdTimer);
-        drag.el.classList.remove('map-marker--hold-pending');
-        mapMarkerDrag = null;
-        Object.assign(mapDrag, {
-          active: true,
-          moved: true,
-          startX: drag.startX,
-          startY: drag.startY,
-          originX: mapTransform.x,
-          originY: mapTransform.y,
-        });
-        mapTransform.x = mapDrag.originX + dx;
-        mapTransform.y = mapDrag.originY + dy;
-        _clampTransform(); _applyTransform(); _repositionPopup();
-        return;
-      }
-      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-      if (!drag.moved) {
-        drag.moved = true;
-        mapDrag.moved = true;
-        drag.el.classList.remove('map-marker--drag-ready');
-        drag.el.classList.add('map-marker--dragging');
-        _closePopup();
-      }
-      const pos = _clampMapMarkerPosition(_v2m(e.clientX, e.clientY));
-      drag.x = pos.x;
-      drag.y = pos.y;
-      drag.el.dataset.rx = String(pos.x);
-      drag.el.dataset.ry = String(pos.y);
-      _positionMarkerElement(drag.el, pos.x, pos.y);
-      _renderPermanentLabels();
-      return;
-    }
     if (!mapDrag.active) return;
     const dx = e.clientX - mapDrag.startX, dy = e.clientY - mapDrag.startY;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) mapDrag.moved = true;
@@ -797,26 +755,7 @@ function _bindMapEvents() {
     mapTransform.y = mapDrag.originY + dy;
     _clampTransform(); _applyTransform(); _repositionPopup();
   });
-  window.addEventListener('mouseup', async () => {
-    if (mapMarkerDrag) {
-      const drag = mapMarkerDrag;
-      mapMarkerDrag = null;
-      clearTimeout(drag.holdTimer);
-      drag.el.classList.remove('map-marker--hold-pending', 'map-marker--drag-ready', 'map-marker--dragging');
-      mapDrag.active = false;
-      mapDrag.moved = drag.moved;
-      if (drag.moved && (drag.x !== drag.originX || drag.y !== drag.originY)) {
-        await _persistMapMarkerPosition(
-          drag.markerId,
-          { x: drag.x, y: drag.y },
-          { x: drag.originX, y: drag.originY },
-          drag.canEdit,
-        );
-      }
-      return;
-    }
-    mapDrag.active = false;
-  });
+  window.addEventListener('mouseup', () => { mapDrag.active = false; });
 
   let _touch = null;
   let _longPressTimer = null;
@@ -1303,41 +1242,6 @@ function _renderMarker(m, owned) {
   el.innerHTML = markerShapeSVG(shape, m.color, size,
       { className: 'map-marker-pin', opacity: 0.92, icon: _getMarkerIconForColor(m.color) })
     + `<div class="map-marker-label">${esc(m.name)}</div>`;
-
-  if (owned) {
-    el.classList.add('map-marker--draggable');
-    el.title = t('map_marker_drag_title');
-    el.addEventListener('mousedown', e => {
-      if (e.button !== 0 || e.shiftKey) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (mapMoveMode || mapMarkerMoveSaving.has(m.id)) return;
-      mapDrag.moved = false;
-      const drag = {
-        markerId: m.id,
-        canEdit: owned,
-        el,
-        startX: e.clientX,
-        startY: e.clientY,
-        originX: Number(m.x),
-        originY: Number(m.y),
-        x: Number(m.x),
-        y: Number(m.y),
-        moved: false,
-        ready: false,
-        holdTimer: null,
-      };
-      mapMarkerDrag = drag;
-      el.classList.add('map-marker--hold-pending');
-      drag.holdTimer = setTimeout(() => {
-        if (mapMarkerDrag !== drag) return;
-        drag.ready = true;
-        el.classList.remove('map-marker--hold-pending');
-        el.classList.add('map-marker--drag-ready');
-        showToast(t('map_marker_drag_ready'));
-      }, MAP_MARKER_HOLD_MS);
-    });
-  }
 
   el.addEventListener('click', e => {
     e.stopPropagation();
