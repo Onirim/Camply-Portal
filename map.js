@@ -119,6 +119,8 @@ let mapDrag = { active: false, startX: 0, startY: 0, originX: 0, originY: 0, mov
 let mapMarkerDrag = null;
 let mapMoveMode = null;
 let mapMarkerMoveSaving = new Set();
+const MAP_MARKER_HOLD_MS = 3000;
+const MAP_MARKER_HOLD_MOVE_TOLERANCE = 6;
 
 // Popup ouverte : { id, owned } | null
 let mapOpenPopup = null;
@@ -753,10 +755,29 @@ function _bindMapEvents() {
     if (mapMarkerDrag) {
       const drag = mapMarkerDrag;
       const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+      if (!drag.ready) {
+        if (Math.hypot(dx, dy) <= MAP_MARKER_HOLD_MOVE_TOLERANCE) return;
+        clearTimeout(drag.holdTimer);
+        drag.el.classList.remove('map-marker--hold-pending');
+        mapMarkerDrag = null;
+        Object.assign(mapDrag, {
+          active: true,
+          moved: true,
+          startX: drag.startX,
+          startY: drag.startY,
+          originX: mapTransform.x,
+          originY: mapTransform.y,
+        });
+        mapTransform.x = mapDrag.originX + dx;
+        mapTransform.y = mapDrag.originY + dy;
+        _clampTransform(); _applyTransform(); _repositionPopup();
+        return;
+      }
       if (!drag.moved && Math.hypot(dx, dy) < 5) return;
       if (!drag.moved) {
         drag.moved = true;
         mapDrag.moved = true;
+        drag.el.classList.remove('map-marker--drag-ready');
         drag.el.classList.add('map-marker--dragging');
         _closePopup();
       }
@@ -780,7 +801,8 @@ function _bindMapEvents() {
     if (mapMarkerDrag) {
       const drag = mapMarkerDrag;
       mapMarkerDrag = null;
-      drag.el.classList.remove('map-marker--dragging');
+      clearTimeout(drag.holdTimer);
+      drag.el.classList.remove('map-marker--hold-pending', 'map-marker--drag-ready', 'map-marker--dragging');
       mapDrag.active = false;
       mapDrag.moved = drag.moved;
       if (drag.moved && (drag.x !== drag.originX || drag.y !== drag.originY)) {
@@ -1291,7 +1313,7 @@ function _renderMarker(m, owned) {
       e.stopPropagation();
       if (mapMoveMode || mapMarkerMoveSaving.has(m.id)) return;
       mapDrag.moved = false;
-      mapMarkerDrag = {
+      const drag = {
         markerId: m.id,
         canEdit: owned,
         el,
@@ -1302,7 +1324,18 @@ function _renderMarker(m, owned) {
         x: Number(m.x),
         y: Number(m.y),
         moved: false,
+        ready: false,
+        holdTimer: null,
       };
+      mapMarkerDrag = drag;
+      el.classList.add('map-marker--hold-pending');
+      drag.holdTimer = setTimeout(() => {
+        if (mapMarkerDrag !== drag) return;
+        drag.ready = true;
+        el.classList.remove('map-marker--hold-pending');
+        el.classList.add('map-marker--drag-ready');
+        showToast(t('map_marker_drag_ready'));
+      }, MAP_MARKER_HOLD_MS);
     });
   }
 
