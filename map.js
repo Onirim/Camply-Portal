@@ -44,6 +44,11 @@ async function _loadMapsConfig() {
 
 /** Réinitialise entièrement l'état du module carte (appelé lors d'un changement d'univers, pour éviter d'afficher les cartes/marqueurs de l'univers précédent). */
 function resetMapState() {
+  mapMarkerDrag = null;
+  mapMoveMode = null;
+  mapMarkerMoveSaving.clear();
+  _mapViewport?.classList.remove('map-marker-placement-mode');
+  document.getElementById('map-move-hint')?.remove();
   currentMapKey     = null;
   mapMarkers        = {};
   mapFollowedLayers = {};
@@ -111,6 +116,9 @@ let mapTransform = { x: 0, y: 0, scale: 1 };
 
 // État du drag (pan)
 let mapDrag = { active: false, startX: 0, startY: 0, originX: 0, originY: 0, moved: false };
+let mapMarkerDrag = null;
+let mapMoveMode = null;
+let mapMarkerMoveSaving = new Set();
 
 // Popup ouverte : { id, owned } | null
 let mapOpenPopup = null;
@@ -689,6 +697,13 @@ function _m2c(rx, ry) {
 function _bindMapEvents() {
   const vp = _mapViewport;
 
+  vp.addEventListener('click', e => {
+    if (!mapMoveMode || e.target.closest('#map-move-hint')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    _placeMapMarkerAt(mapMoveMode.markerId, e.clientX, e.clientY);
+  });
+
   vp.addEventListener('wheel', e => {
     if (!_canAccessMap()) return;
     e.preventDefault();
@@ -699,9 +714,11 @@ function _bindMapEvents() {
 
   let _pinch = null;
   vp.addEventListener('touchstart', e => {
+    if (mapMoveMode) return;
     if (e.touches.length === 2) _pinch = _pinchDist(e);
   }, { passive: true });
   vp.addEventListener('touchmove', e => {
+    if (mapMoveMode) { e.preventDefault(); return; }
     if (e.touches.length === 2 && _pinch !== null) {
       const d = _pinchDist(e), rect = vp.getBoundingClientRect();
       const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
@@ -714,6 +731,7 @@ function _bindMapEvents() {
 
   vp.addEventListener('mousedown', e => {
     if (!_canAccessMap()) return;
+    if (mapMoveMode) { e.preventDefault(); return; }
     const popup = document.getElementById('map-popup');
     if (popup && !popup.contains(e.target)) _closePopup();
     if (e.shiftKey && e.button === 0) {
@@ -732,6 +750,25 @@ function _bindMapEvents() {
   });
 
   window.addEventListener('mousemove', e => {
+    if (mapMarkerDrag) {
+      const drag = mapMarkerDrag;
+      const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        mapDrag.moved = true;
+        drag.el.classList.add('map-marker--dragging');
+        _closePopup();
+      }
+      const pos = _clampMapMarkerPosition(_v2m(e.clientX, e.clientY));
+      drag.x = pos.x;
+      drag.y = pos.y;
+      drag.el.dataset.rx = String(pos.x);
+      drag.el.dataset.ry = String(pos.y);
+      _positionMarkerElement(drag.el, pos.x, pos.y);
+      _renderPermanentLabels();
+      return;
+    }
     if (!mapDrag.active) return;
     const dx = e.clientX - mapDrag.startX, dy = e.clientY - mapDrag.startY;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) mapDrag.moved = true;
@@ -739,7 +776,25 @@ function _bindMapEvents() {
     mapTransform.y = mapDrag.originY + dy;
     _clampTransform(); _applyTransform(); _repositionPopup();
   });
-  window.addEventListener('mouseup', () => { mapDrag.active = false; });
+  window.addEventListener('mouseup', async () => {
+    if (mapMarkerDrag) {
+      const drag = mapMarkerDrag;
+      mapMarkerDrag = null;
+      drag.el.classList.remove('map-marker--dragging');
+      mapDrag.active = false;
+      mapDrag.moved = drag.moved;
+      if (drag.moved && (drag.x !== drag.originX || drag.y !== drag.originY)) {
+        await _persistMapMarkerPosition(
+          drag.markerId,
+          { x: drag.x, y: drag.y },
+          { x: drag.originX, y: drag.originY },
+          drag.canEdit,
+        );
+      }
+      return;
+    }
+    mapDrag.active = false;
+  });
 
   let _touch = null;
   let _longPressTimer = null;
@@ -752,6 +807,11 @@ function _bindMapEvents() {
   }
 
   vp.addEventListener('touchstart', e => {
+    if (mapMoveMode) {
+      _touch = null;
+      _clearLongPress();
+      return;
+    }
     if (e.touches.length !== 1) {
       // Un deuxième doigt se pose : c'est un pinch, jamais un appui long
       _touch = null;
@@ -780,6 +840,7 @@ function _bindMapEvents() {
   }, { passive: true });
   vp.addEventListener('touchmove', e => {
     if (!_canAccessMap()) return;
+    if (mapMoveMode) { e.preventDefault(); return; }
     if (e.touches.length !== 1) {
       _clearLongPress();
       return;
@@ -802,6 +863,10 @@ function _bindMapEvents() {
 
   window.addEventListener('resize', () => {
     if (mapLoaded) { _clampTransform(); _applyTransform(); }
+  });
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && mapMoveMode) cancelMapMarkerPlacement();
   });
 }
 
@@ -848,16 +913,17 @@ function _findMarkerContext(markerId) {
 async function _saveMarkerToDB(payload, ctx) {
   if (ctx.mode === 'add') {
     const layer = _ownLayer();
-    if (!layer) { showToast(t('map_layer_select_for_markers')); return; }
+    if (!layer) { showToast(t('map_layer_select_for_markers')); return false; }
     const { data, error } = await sb.from('map_markers')
       .insert({ ...payload, map_layer_id: layer.id, user_id: currentUser.id, map_key: currentMapKey, universe_id: currentUniverse.id })
       .select('id, x, y, name, description, color, map_key, map_layer_id, linked_type, linked_id').single();
-    if (error) { showToast(t('map_toast_error')); return; }
+    if (error) { showToast(t('map_toast_error')); return false; }
     mapMarkers[data.id] = data;
     _renderMarker(data, true);
     _updateMarkerCount();
     _renderPermanentLabels();
     showToast(t('map_toast_added'));
+    return true;
   } else {
     // Un MJ peut éditer un marqueur d'une couche suivie qui lui est
     // partagée : on retrouve alors son store d'origine pour ne pas le
@@ -866,7 +932,14 @@ async function _saveMarkerToDB(payload, ctx) {
     const { data, error } = await sb.from('map_markers')
       .update(payload).eq('id', ctx.id).eq('universe_id', currentUniverse.id)
       .select('id, x, y, name, description, color, map_key, map_layer_id, linked_type, linked_id').single();
-    if (error) { showToast(t('map_toast_error')); return; }
+    if (error) {
+      if (ctx?.restoreMarkerOnError && existing?.marker) {
+        _refreshMarkerDOM(existing.marker);
+        _renderPermanentLabels();
+      }
+      showToast(t('map_toast_error'));
+      return false;
+    }
     if (existing && !existing.own) {
       existing.followedEntry.markers[data.id] = data;
     } else {
@@ -874,7 +947,8 @@ async function _saveMarkerToDB(payload, ctx) {
     }
     _refreshMarkerDOM(data);
     _renderPermanentLabels();
-    showToast(t('map_toast_saved'));
+    showToast(ctx?.successMessage || t('map_toast_saved'));
+    return true;
   }
 }
 
@@ -1165,6 +1239,7 @@ async function deleteMapLayer(layerId) {
 
 function _renderAllMarkers() {
   if (!_mapCanvas || !_mapViewport) return;
+  if (mapMoveMode) cancelMapMarkerPlacement();
   _mapViewport.querySelectorAll('.map-marker').forEach(el => el.remove());
   _renderMapAccessState();
   if (!_canAccessMap()) return;
@@ -1207,8 +1282,36 @@ function _renderMarker(m, owned) {
       { className: 'map-marker-pin', opacity: 0.92, icon: _getMarkerIconForColor(m.color) })
     + `<div class="map-marker-label">${esc(m.name)}</div>`;
 
+  if (owned) {
+    el.classList.add('map-marker--draggable');
+    el.title = t('map_marker_drag_title');
+    el.addEventListener('mousedown', e => {
+      if (e.button !== 0 || e.shiftKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (mapMoveMode || mapMarkerMoveSaving.has(m.id)) return;
+      mapDrag.moved = false;
+      mapMarkerDrag = {
+        markerId: m.id,
+        canEdit: owned,
+        el,
+        startX: e.clientX,
+        startY: e.clientY,
+        originX: Number(m.x),
+        originY: Number(m.y),
+        x: Number(m.x),
+        y: Number(m.y),
+        moved: false,
+      };
+    });
+  }
+
   el.addEventListener('click', e => {
     e.stopPropagation();
+    if (mapMoveMode) {
+      _placeMapMarkerAt(mapMoveMode.markerId, e.clientX, e.clientY);
+      return;
+    }
     if (mapDrag.moved) return;
     _openPopup(m.id, owned);
   });
@@ -1241,6 +1344,116 @@ function _positionMarkerElement(el, rx, ry) {
   const vy = ry * cfg.imageHeight * mapTransform.scale + mapTransform.y;
   el.style.left = vx + 'px';
   el.style.top  = vy + 'px';
+}
+
+function _clampMapMarkerPosition(pos) {
+  return {
+    x: Math.max(0, Math.min(1, Number(pos.x) || 0)),
+    y: Math.max(0, Math.min(1, Number(pos.y) || 0)),
+  };
+}
+
+function _canEditMapMarker(markerId, renderedPermission) {
+  if (!renderedPermission || !_canAccessMap()) return false;
+  const context = _findMarkerContext(markerId);
+  return !!context && (context.own || isUniverseGM());
+}
+
+function startMapMarkerPlacement(markerId, renderedPermission) {
+  if (!_canEditMapMarker(markerId, renderedPermission) || mapMarkerMoveSaving.has(markerId)) return;
+  const context = _findMarkerContext(markerId);
+  if (!context || !_mapViewport) return;
+
+  cancelMapMarkerPlacement();
+  mapMoveMode = { markerId, canEdit: renderedPermission };
+  _closePopup();
+  _mapViewport.classList.add('map-marker-placement-mode');
+  document.getElementById('marker-' + markerId)?.classList.add('map-marker--move-source');
+
+  const hint = document.createElement('div');
+  hint.id = 'map-move-hint';
+  hint.setAttribute('role', 'status');
+  hint.setAttribute('aria-live', 'polite');
+  const instruction = document.createElement('span');
+  instruction.textContent = t('map_move_instruction');
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = t('map_move_cancel');
+  cancel.addEventListener('click', e => {
+    e.stopPropagation();
+    cancelMapMarkerPlacement();
+  });
+  hint.append(instruction, cancel);
+  hint.addEventListener('mousedown', e => e.stopPropagation());
+  _mapViewport.appendChild(hint);
+}
+
+function cancelMapMarkerPlacement() {
+  const markerId = mapMoveMode?.markerId;
+  mapMoveMode = null;
+  _mapViewport?.classList.remove('map-marker-placement-mode');
+  document.getElementById('map-move-hint')?.remove();
+  if (markerId) document.getElementById('marker-' + markerId)?.classList.remove('map-marker--move-source');
+}
+
+async function _placeMapMarkerAt(markerId, clientX, clientY) {
+  const move = mapMoveMode;
+  if (!move || move.markerId !== markerId) return;
+  const pos = _clampMapMarkerPosition(_v2m(clientX, clientY));
+  cancelMapMarkerPlacement();
+  const context = _findMarkerContext(markerId);
+  if (!context || !_canEditMapMarker(markerId, move.canEdit)) return;
+  const previous = { x: Number(context.marker.x), y: Number(context.marker.y) };
+  if (Math.abs(previous.x - pos.x) < 0.000001 && Math.abs(previous.y - pos.y) < 0.000001) return;
+  await _persistMapMarkerPosition(markerId, pos, previous, move.canEdit);
+}
+
+async function _persistMapMarkerPosition(markerId, position, previous, renderedPermission, options = {}) {
+  if (mapMarkerMoveSaving.has(markerId) || !_canEditMapMarker(markerId, renderedPermission)) return false;
+  const context = _findMarkerContext(markerId);
+  if (!context) return false;
+  const next = _clampMapMarkerPosition(position);
+  const from = { x: Number(previous.x), y: Number(previous.y) };
+  mapMarkerMoveSaving.add(markerId);
+  const el = document.getElementById('marker-' + markerId);
+  if (el) {
+    el.dataset.rx = String(next.x);
+    el.dataset.ry = String(next.y);
+    _positionMarkerElement(el, next.x, next.y);
+    _renderPermanentLabels();
+  }
+  try {
+    const saved = await _saveMarkerToDB({ x: next.x, y: next.y }, {
+      mode: 'edit',
+      id: markerId,
+      restoreMarkerOnError: true,
+      successMessage: options.successMessage || t('map_toast_marker_moved'),
+    });
+    if (saved && options.allowUndo !== false) _showMapMarkerMoveUndo(markerId, from, next, renderedPermission);
+    return saved;
+  } finally {
+    mapMarkerMoveSaving.delete(markerId);
+  }
+}
+
+function _showMapMarkerMoveUndo(markerId, previous, current, renderedPermission) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  const undo = document.createElement('button');
+  undo.type = 'button';
+  undo.className = 'map-move-undo-btn';
+  undo.textContent = t('map_move_undo');
+  undo.addEventListener('click', async e => {
+    e.stopPropagation();
+    undo.disabled = true;
+    const undone = await _persistMapMarkerPosition(markerId, previous, current, renderedPermission, {
+      allowUndo: false,
+      successMessage: t('map_toast_marker_move_undone'),
+    });
+    if (!undone) undo.disabled = false;
+  });
+  toast.append(' ', undo);
+  setTimeout(() => undo.remove(), 2800);
 }
 
 function _repositionRenderedMarkers() {
@@ -1333,6 +1546,12 @@ function _openPopup(markerId, owned) {
     ${layerName ? `<div class="map-popup-owner">${ownerName ? `${t('followed_owner_prefix')}${esc(ownerName)} · ` : ''}${esc(layerName)}</div>` : ''}
     ${owned ? `
     <div class="map-popup-actions">
+      <button class="map-popup-move-btn"
+        onclick="event.stopPropagation(); startMapMarkerPlacement('${markerId}',true)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+          width="11" height="11"><path d="M8 1v14M1 8h14M5 4 8 1l3 3M5 12l3 3 3-3M4 5 1 8l3 3M12 5l3 3-3 3"/></svg>
+        ${t('map_move_action')}
+      </button>
       <button class="map-popup-edit-btn"
         onclick="openMapMarkerModal('edit',null,null,'${markerId}')">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"

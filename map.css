@@ -151,6 +151,43 @@
 }
 .map-viewport:active { cursor: grabbing; }
 .map-viewport.adding-marker { cursor: crosshair; }
+.map-viewport.map-marker-placement-mode { cursor: crosshair; }
+
+#map-move-hint {
+  position: absolute;
+  z-index: 80;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  max-width: calc(100% - 24px);
+  padding: 9px 12px;
+  color: var(--text);
+  background: var(--bg2);
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.4);
+  font-size: 12px;
+  text-align: center;
+}
+#map-move-hint button,
+.map-move-undo-btn {
+  border: 1px solid var(--border2);
+  border-radius: 4px;
+  padding: 4px 8px;
+  color: var(--accent2);
+  background: var(--bg3);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#map-move-hint button:hover,
+.map-move-undo-btn:hover { border-color: var(--accent); color: var(--text); }
+.map-move-undo-btn { margin-left: 8px; padding: 2px 7px; }
 
 .map-no-access {
   position: absolute;
@@ -234,6 +271,14 @@
   filter: drop-shadow(0 3px 8px rgba(0,0,0,0.8)) brightness(1.15);
   z-index: 20;
 }
+.map-marker--draggable { cursor: grab; }
+.map-marker--dragging {
+  cursor: grabbing;
+  z-index: 30;
+  filter: drop-shadow(0 5px 12px rgba(0,0,0,.9)) brightness(1.2);
+}
+.map-marker--move-source { opacity: .55; }
+.map-marker-placement-mode .map-marker { cursor: crosshair; }
 /* Formes sans pointe basse (cercle, losange, etc.) : c'est le centre
    de la forme qui désigne la position, pas la pointe. */
 .map-marker--anchor-center {
@@ -420,6 +465,23 @@
   transition: all 0.12s;
 }
 .map-popup-edit-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+.map-popup-move-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: 4px;
+  color: var(--text2);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.map-popup-move-btn:hover { border-color: var(--accent); color: var(--accent); }
 
 .map-popup-delete-btn {
   display: inline-flex;
