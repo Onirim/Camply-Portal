@@ -216,7 +216,7 @@ async function _collectOwnMapMarkers(layerIds = null) {
 async function _collectOwnMapAreas(layerIds = null) {
   if (layerIds && !layerIds.length) return [];
   let query = sb.from('map_areas')
-    .select('id, name, description, points, fill_color, stroke_color, fill_opacity, map_key, map_layer_id')
+    .select('id, name, description, points, fill_color, stroke_color, fill_opacity, linked_type, linked_id, map_key, map_layer_id')
     .eq('user_id', currentUser.id)
     .eq('universe_id', currentUniverse.id);
   if (layerIds) query = query.in('map_layer_id', layerIds);
@@ -390,6 +390,7 @@ async function _buildFullZip(model) {
         lines.push(`- Remplissage: ${area.fill_color || '—'} (${Math.round(Number(area.fill_opacity || 0) * 100)} %)`);
         lines.push(`- Bordure: ${area.stroke_color || '—'}`);
         lines.push(`- Sommets (coordonnées relatives à la carte): ${JSON.stringify(area.points || [])}`);
+        if (area.linked_type && area.linked_id) lines.push(`- Lien: ${area.linked_type} (${area.linked_id})`);
         if (area.description) lines.push('', area.description);
         lines.push('');
       });
@@ -555,6 +556,7 @@ function _buildMarkdownZip(model) {
           lines.push(`- Remplissage: ${area.fill_color || '—'} (${Math.round(Number(area.fill_opacity || 0) * 100)} %)`);
           lines.push(`- Bordure: ${area.stroke_color || '—'}`);
           lines.push(`- Sommets (coordonnées relatives à la carte): ${JSON.stringify(area.points || [])}`);
+          if (area.linked_type && area.linked_id) lines.push(`- Lien: ${area.linked_type} (${area.linked_id})`);
           if (area.description) lines.push('', area.description);
           lines.push('');
         });
@@ -709,6 +711,7 @@ function _buildMarkdownSingleFile(model) {
           out.push(`- Remplissage: ${area.fill_color || '—'} (${Math.round(Number(area.fill_opacity || 0) * 100)} %)`);
           out.push(`- Bordure: ${area.stroke_color || '—'}`);
           out.push(`- Sommets (coordonnées relatives à la carte): ${JSON.stringify(area.points || [])}`, '');
+          if (area.linked_type && area.linked_id) out.push(`- Lien: ${area.linked_type} (${area.linked_id})`, '');
           if (area.description) out.push(area.description, '');
         });
       }

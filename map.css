@@ -619,10 +619,11 @@
   animation: slideUp .18s ease;
 }
 .map-area-style-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.map-modal-field .map-area-color-input {
-  height: 38px;
-  padding: 3px;
-  cursor: pointer;
+.map-area-color-swatches { min-height: 28px; gap: 6px; }
+.map-area-color-swatch {
+  appearance: none;
+  padding: 0;
+  border-radius: 50%;
 }
 .map-area-opacity-field label { display: flex; justify-content: space-between; }
 .map-area-opacity-field input[type="range"] { accent-color: var(--accent); padding: 0; }

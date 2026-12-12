@@ -19,6 +19,7 @@ let mapAreaDraftPoints = null; // polygone terminé, en attente de son formulair
 let mapAreaDraftLayerId = null;
 let mapAreaModalCtx = null; // { mode: 'add'|'edit', id? }
 let mapAreaSaving = false;
+let mapAreaModalColors = { fill: null, stroke: null };
 
 // Configuration des cartes (chargée depuis public.maps, univers courant).
 // Chaque entrée : { key, name, image, imageWidth, imageHeight, markerColorLabels, markerColorShapes, markerColorIcons }
@@ -85,6 +86,7 @@ function resetMapState() {
   mapAreaDraftLayerId = null;
   mapAreaModalCtx = null;
   mapAreaSaving = false;
+  mapAreaModalColors = { fill: null, stroke: null };
   document.getElementById('map-labels-overlay')?.remove();
   const legendPanel = document.getElementById('map-legend-panel');
   if (legendPanel) { legendPanel.classList.remove('open'); legendPanel.innerHTML = ''; }
@@ -1015,7 +1017,7 @@ async function deleteMapMarker(id) {
 // DB — AIRES
 // ══════════════════════════════════════════════════════════════
 
-const MAP_AREA_SELECT = 'id, user_id, universe_id, map_key, map_layer_id, name, description, points, fill_color, stroke_color, fill_opacity, created_at, updated_at';
+const MAP_AREA_SELECT = 'id, user_id, universe_id, map_key, map_layer_id, name, description, points, fill_color, stroke_color, fill_opacity, linked_type, linked_id, created_at, updated_at';
 
 async function loadMapAreasFromDB() {
   if (!currentUser) return;
@@ -1092,6 +1094,7 @@ async function deleteMapArea(areaId) {
   for (const entry of Object.values(mapFollowedLayers)) {
     if (entry.areas) delete entry.areas[areaId];
   }
+  _closePopup();
   closeMapAreaModal();
   _renderAllMarkers();
   showToast(t('map_area_toast_deleted'));
@@ -1280,8 +1283,13 @@ function setMapLayerVisible(layerId, visible) {
   }
   _saveMapLayerPreferences();
   if (!visible && mapOpenPopup) {
-    const context = _findMarkerContext(mapOpenPopup.id);
-    if (context?.marker?.map_layer_id === layerId) _closePopup();
+    if (mapOpenPopup.type === 'area') {
+      const context = _findMapAreaContext(mapOpenPopup.id);
+      if (context?.area?.map_layer_id === layerId) _closePopup();
+    } else {
+      const context = _findMarkerContext(mapOpenPopup.id);
+      if (context?.marker?.map_layer_id === layerId) _closePopup();
+    }
   }
   _renderAllMarkers();
   _renderMapLayerPanel();
@@ -1464,20 +1472,20 @@ function _renderMapAreas() {
   const areaEntries = [];
   Object.values(mapFollowedLayers).forEach(({ layer, areas }) => {
     if (_normalizeMapKey(layer.map_key) !== _normalizeMapKey(currentMapKey) || !_isLayerVisible(layer.id)) return;
-    Object.values(areas || {}).forEach(area => areaEntries.push({ area, layer, owned: false }));
+    Object.values(areas || {}).forEach(area => areaEntries.push({ area, layer }));
   });
   Object.values(mapAreas).forEach(area => {
     const layer = mapOwnLayers[area.map_layer_id];
     if (!_isLayerVisible(area.map_layer_id)) return;
-    areaEntries.push({ area, layer, owned: true });
+    areaEntries.push({ area, layer });
   });
   areaEntries.sort((a, b) => Number(a.layer?.sort_order || 0) - Number(b.layer?.sort_order || 0));
 
-  for (const { area, owned } of areaEntries) {
+  for (const { area } of areaEntries) {
     if (_normalizeMapKey(area.map_key) !== _normalizeMapKey(currentMapKey) || !_validMapAreaPoints(area.points)) continue;
     const editing = mapAreaModalCtx?.mode === 'edit' && mapAreaModalCtx.id === area.id;
-    const fillColor = _mapAreaColor(editing ? document.getElementById('map-area-fill')?.value : area.fill_color, '#4c8bf5');
-    const strokeColor = _mapAreaColor(editing ? document.getElementById('map-area-stroke')?.value : area.stroke_color, '#cfe2ff');
+    const fillColor = _mapAreaColor(editing ? mapAreaModalColors.fill : area.fill_color, '#4c8bf5');
+    const strokeColor = _mapAreaColor(editing ? mapAreaModalColors.stroke : area.stroke_color, '#cfe2ff');
     const fillOpacity = editing
       ? _mapAreaOpacity(Number(document.getElementById('map-area-opacity')?.value) / 100)
       : _mapAreaOpacity(area.fill_opacity);
@@ -1496,7 +1504,8 @@ function _renderMapAreas() {
     path.addEventListener('click', e => {
       if (mapAreaDrawing) return;
       e.stopPropagation();
-      if (owned || isUniverseGM()) openMapAreaModal('edit', area.id);
+      if (mapDrag.moved) return;
+      _openMapAreaPopup(area.id);
     });
     svg.appendChild(path);
 
@@ -1533,9 +1542,9 @@ function _renderMapAreas() {
     path.setAttribute('d', _mapAreaSvgPath(mapAreaDraftPoints));
     path.setAttribute('class', 'map-area-pending');
     if (mapAreaModalCtx?.mode === 'add') {
-      path.setAttribute('fill', _mapAreaColor(document.getElementById('map-area-fill')?.value, '#4c8bf5'));
+      path.setAttribute('fill', _mapAreaColor(mapAreaModalColors.fill, '#4c8bf5'));
       path.setAttribute('fill-opacity', String(_mapAreaOpacity(Number(document.getElementById('map-area-opacity')?.value) / 100)));
-      path.setAttribute('stroke', _mapAreaColor(document.getElementById('map-area-stroke')?.value, '#cfe2ff'));
+      path.setAttribute('stroke', _mapAreaColor(mapAreaModalColors.stroke, '#cfe2ff'));
     } else {
       path.setAttribute('fill', '#4c8bf5');
       path.setAttribute('fill-opacity', '0.2');
@@ -1629,16 +1638,65 @@ function openMapAreaModal(mode, areaId = null) {
   if (mode === 'add' && !_validMapAreaPoints(mapAreaDraftPoints)) return;
   mapAreaModalCtx = { mode, id: areaId };
   const area = mode === 'edit' ? _findMapAreaContext(areaId)?.area : null;
+  const allowedColors = _getLegendColors();
+  const fillDefault = area?.fill_color || allowedColors[0] || null;
+  const strokeDefault = area?.stroke_color || allowedColors[1] || allowedColors[0] || null;
+  mapAreaModalColors = { fill: fillDefault, stroke: strokeDefault };
   document.getElementById('map-area-modal-title').textContent = t(mode === 'add' ? 'map_area_modal_new' : 'map_area_modal_edit');
   document.getElementById('map-area-name').value = area?.name || '';
   document.getElementById('map-area-description').value = area?.description || '';
-  document.getElementById('map-area-fill').value = _mapAreaColor(area?.fill_color, '#4c8bf5');
-  document.getElementById('map-area-stroke').value = _mapAreaColor(area?.stroke_color, '#cfe2ff');
+  _renderMapAreaColorSwatches('fill', fillDefault);
+  _renderMapAreaColorSwatches('stroke', strokeDefault);
   document.getElementById('map-area-opacity').value = String(Math.round(_mapAreaOpacity(area?.fill_opacity) * 100));
   document.getElementById('map-area-opacity-value').textContent = `${document.getElementById('map-area-opacity').value}%`;
   document.getElementById('map-area-delete-btn').hidden = mode !== 'edit';
+  const linkType = document.getElementById('map-area-link-type');
+  if (linkType) {
+    linkType.value = area?.linked_type || '';
+    _refreshMapAreaLinkOptions(area?.linked_id);
+  }
+  const saveButton = document.querySelector('#map-area-modal .map-modal-save-btn');
+  if (saveButton) saveButton.disabled = !mapAreaModalColors.fill || !mapAreaModalColors.stroke;
   document.getElementById('map-area-modal').classList.add('open');
   document.getElementById('map-area-name').focus();
+  _closePopup();
+  _renderMapAreas();
+}
+
+function _renderMapAreaColorSwatches(kind, currentColor) {
+  const container = document.getElementById(`map-area-${kind}-swatches`);
+  if (!container) return;
+  const labels = _getCurrentColorLabels();
+  const allowedColors = _getLegendColors();
+  const colors = [...allowedColors];
+  if (_mapAreaColor(currentColor, '') && !colors.includes(currentColor)) colors.push(currentColor);
+  const selectedColor = colors.includes(currentColor) ? currentColor : (allowedColors[0] || null);
+  mapAreaModalColors[kind] = selectedColor;
+  if (!colors.length) {
+    container.innerHTML = `<div class="map-modal-no-colors">${t('map_modal_no_colors')}</div>`;
+    return;
+  }
+  container.innerHTML = colors.map(color => {
+    const isExistingCustom = !allowedColors.includes(color);
+    const label = labels[color] || (isExistingCustom ? t('map_area_existing_color') : color);
+    return `<button type="button" class="map-color-swatch map-area-color-swatch${color === selectedColor ? ' selected' : ''}"
+      style="background:${_mapAreaColor(color, '#777')}" title="${esc(label)}"
+      aria-label="${esc(label)}" aria-pressed="${color === selectedColor}"
+      onclick="selectMapAreaColor('${kind}','${color}',this)"></button>`;
+  }).join('');
+}
+
+function selectMapAreaColor(kind, color, button) {
+  if (!['fill', 'stroke'].includes(kind) || !_mapAreaColor(color, '')) return;
+  mapAreaModalColors[kind] = color;
+  const container = document.getElementById(`map-area-${kind}-swatches`);
+  container?.querySelectorAll('.map-area-color-swatch').forEach(el => {
+    const selected = el === button;
+    el.classList.toggle('selected', selected);
+    el.setAttribute('aria-pressed', String(selected));
+  });
+  const saveButton = document.querySelector('#map-area-modal .map-modal-save-btn');
+  if (saveButton) saveButton.disabled = !mapAreaModalColors.fill || !mapAreaModalColors.stroke;
   _renderMapAreas();
 }
 
@@ -1651,6 +1709,7 @@ function closeMapAreaModal(force = false) {
     mapAreaDraftPoints = null;
     mapAreaDraftLayerId = null;
   }
+  mapAreaModalColors = { fill: null, stroke: null };
   _renderMapAreas();
 }
 
@@ -1667,6 +1726,10 @@ async function submitMapAreaModal() {
   const description = document.getElementById('map-area-description').value.trim();
   if (!name) { document.getElementById('map-area-name').focus(); return; }
   if (name.length > 80 || description.length > 1000) return;
+  if (!mapAreaModalColors.fill || !mapAreaModalColors.stroke) {
+    showToast(t('map_area_select_colors'));
+    return;
+  }
   const points = mapAreaModalCtx.mode === 'add'
     ? mapAreaDraftPoints
     : _findMapAreaContext(mapAreaModalCtx.id)?.area?.points;
@@ -1674,9 +1737,11 @@ async function submitMapAreaModal() {
   const payload = {
     name,
     description,
-    fill_color: _mapAreaColor(document.getElementById('map-area-fill').value, '#4c8bf5'),
-    stroke_color: _mapAreaColor(document.getElementById('map-area-stroke').value, '#cfe2ff'),
+    fill_color: _mapAreaColor(mapAreaModalColors.fill, '#4c8bf5'),
+    stroke_color: _mapAreaColor(mapAreaModalColors.stroke, '#cfe2ff'),
     fill_opacity: _mapAreaOpacity(Number(document.getElementById('map-area-opacity').value) / 100),
+    linked_type: document.getElementById('map-area-link-type').value || null,
+    linked_id: document.getElementById('map-area-link-id').value || null,
   };
   mapAreaSaving = true;
   const modalButtons = document.querySelectorAll('#map-area-modal button');
@@ -1926,7 +1991,7 @@ function _openPopup(markerId, owned) {
     }
   }
   if (!m) return;
-  mapOpenPopup = { id: markerId, owned };
+  mapOpenPopup = { type: 'marker', id: markerId, owned };
 
   document.getElementById('map-popup')?.remove();
 
@@ -1976,10 +2041,77 @@ function _openPopup(markerId, owned) {
   _repositionPopupOn(markerId, popup);
 }
 
+function _openMapAreaPopup(areaId) {
+  const context = _findMapAreaContext(areaId);
+  if (!context) return;
+  const area = context.area;
+  const layer = context.own ? context.layer : context.followedEntry?.layer;
+  const ownerName = context.own ? null : layer?._owner_name;
+  const layerName = layer ? _layerDisplayName(layer) : null;
+  const canEdit = _canEditMapArea(areaId);
+  mapOpenPopup = { type: 'area', id: areaId };
+  document.getElementById('map-popup')?.remove();
+
+  const popup = document.createElement('div');
+  popup.className = 'map-popup';
+  popup.id = 'map-popup';
+  popup.innerHTML = `
+    <div class="map-popup-header">
+      <div class="map-popup-color-dot" style="background:${_mapAreaColor(area.fill_color, '#4c8bf5')}"></div>
+      <div class="map-popup-name">${esc(area.name || t('map_area_unnamed'))}</div>
+      <button class="map-popup-close" onclick="_closePopup()">✕</button>
+    </div>
+    ${area.description ? `<div class="map-popup-desc">${esc(area.description)}</div>` : ''}
+    ${area.linked_type && area.linked_id ? `
+    <div class="map-popup-link">
+      <a href="#" onclick="event.preventDefault(); _openMarkerLinkedObject('${area.linked_type}','${area.linked_id}')">
+        ${_linkedTypeIcon(area.linked_type)} ${esc(_linkedObjectName(area.linked_type, area.linked_id) || t('map_popup_link_' + area.linked_type))}
+      </a>
+    </div>` : ''}
+    ${layerName ? `<div class="map-popup-owner">${ownerName ? `${t('followed_owner_prefix')}${esc(ownerName)} · ` : ''}${esc(layerName)}</div>` : ''}
+    ${canEdit ? `
+    <div class="map-popup-actions">
+      <button class="map-popup-edit-btn" onclick="openMapAreaModal('edit','${areaId}')">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+          width="11" height="11"><path d="M11 2l3 3-9 9H2v-3z"/></svg>
+        ${t('btn_edit')}
+      </button>
+      <button class="map-popup-delete-btn" onclick="deleteMapArea('${areaId}')">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+          width="11" height="11"><polyline points="3,4 13,4"/><path d="M5 4V2h6v2M6 7v5M10 7v5"/><path d="M4 4l1 10h6l1-10"/></svg>
+        ${t('btn_delete')}
+      </button>
+    </div>` : ''}`;
+
+  _mapViewport.appendChild(popup);
+  _repositionAreaPopup(areaId, popup);
+}
+
 function _repositionPopup() {
   if (!mapOpenPopup) return;
   const popup = document.getElementById('map-popup');
-  if (popup) _repositionPopupOn(mapOpenPopup.id, popup);
+  if (!popup) return;
+  if (mapOpenPopup.type === 'area') _repositionAreaPopup(mapOpenPopup.id, popup);
+  else _repositionPopupOn(mapOpenPopup.id, popup);
+}
+
+function _repositionAreaPopup(areaId, popup) {
+  if (window.matchMedia('(max-width: 768px)').matches) return;
+  const area = _findMapAreaContext(areaId)?.area;
+  if (!area || !_validMapAreaPoints(area.points)) return;
+  const center = area.points.reduce((acc, point) => ({ x: acc.x + Number(point[0]), y: acc.y + Number(point[1]) }), { x: 0, y: 0 });
+  const { x: cx, y: cy } = _m2c(center.x / area.points.length, center.y / area.points.length);
+  const vx = cx * mapTransform.scale + mapTransform.x;
+  const vy = cy * mapTransform.scale + mapTransform.y;
+  const pw = popup.offsetWidth || 240, ph = popup.offsetHeight || 120;
+  const vw = _mapViewport.clientWidth, vh = _mapViewport.clientHeight;
+  let left = vx - pw / 2;
+  let top = vy - ph - 12;
+  if (left < 8) left = 8;
+  if (left + pw > vw) left = vw - pw - 8;
+  if (top < 8) top = vy + 12;
+  popup.style.left = left + 'px';
+  popup.style.top = top + 'px';
 }
 
 function _repositionPopupOn(markerId, popup) {
@@ -2074,14 +2206,23 @@ function _universeItemsOfType(type) {
 }
 
 /** Peuple le select d'objets liés selon le type choisi (personnage/document). */
-function _refreshMapModalLinkOptions(selectedId) {
-  const type = document.getElementById('map-modal-link-type').value;
-  const select = document.getElementById('map-modal-link-id');
+function _refreshLinkedObjectOptions(typeSelectId, idSelectId, selectedId) {
+  const type = document.getElementById(typeSelectId)?.value || '';
+  const select = document.getElementById(idSelectId);
+  if (!select) return;
   if (!type) { select.innerHTML = ''; select.disabled = true; return; }
   const items = _universeItemsOfType(type);
   select.disabled = false;
   select.innerHTML = `<option value="">${t('map_modal_link_select_ph')}</option>` +
     items.map(it => `<option value="${it.id}" ${it.id === selectedId ? 'selected' : ''}>${esc(it.name)}</option>`).join('');
+}
+
+function _refreshMapModalLinkOptions(selectedId) {
+  _refreshLinkedObjectOptions('map-modal-link-type', 'map-modal-link-id', selectedId);
+}
+
+function _refreshMapAreaLinkOptions(selectedId) {
+  _refreshLinkedObjectOptions('map-area-link-type', 'map-area-link-id', selectedId);
 }
 
 function selectMapModalColor(color, el) {

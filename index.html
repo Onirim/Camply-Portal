@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="chronicles.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="documents.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="campaigns.css?v=2026.08.12.2" />
-<link rel="stylesheet" href="map.css?v=2026.12.12.1" />
+<link rel="stylesheet" href="map.css?v=2026.12.12.2" />
 <link rel="stylesheet" href="transfert.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="invites.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="universe-pause.css?v=2026.08.12.2" />
@@ -1520,18 +1520,30 @@
           </div>
           <div class="map-area-style-row">
             <div class="map-modal-field">
-              <label for="map-area-fill" data-i18n="map_area_fill_color">Remplissage</label>
-              <input id="map-area-fill" class="map-area-color-input" type="color" value="#4c8bf5" oninput="_renderMapAreas()">
+              <label data-i18n="map_area_fill_color">Remplissage</label>
+              <div id="map-area-fill-swatches" class="map-color-swatches map-area-color-swatches"></div>
             </div>
             <div class="map-modal-field">
-              <label for="map-area-stroke" data-i18n="map_area_stroke_color">Bordure</label>
-              <input id="map-area-stroke" class="map-area-color-input" type="color" value="#cfe2ff" oninput="_renderMapAreas()">
+              <label data-i18n="map_area_stroke_color">Bordure</label>
+              <div id="map-area-stroke-swatches" class="map-color-swatches map-area-color-swatches"></div>
             </div>
           </div>
           <div class="map-modal-field map-area-opacity-field">
             <label for="map-area-opacity"><span data-i18n="map_area_opacity">Opacité du remplissage</span>
               <span id="map-area-opacity-value">25%</span></label>
             <input id="map-area-opacity" type="range" min="0" max="100" value="25" oninput="updateMapAreaOpacityLabel()">
+          </div>
+          <div class="map-modal-field">
+            <label for="map-area-link-type" data-i18n="map_modal_field_link">Lien vers un objet</label>
+            <div class="map-modal-link-row">
+              <select id="map-area-link-type" onchange="_refreshMapAreaLinkOptions()">
+                <option value="" data-i18n="map_modal_link_none">Aucun</option>
+                <option value="char" data-i18n="map_modal_link_char">Personnage</option>
+                <option value="doc" data-i18n="map_modal_link_doc">Document</option>
+                <option value="map" data-i18n="map_modal_link_map">Carte</option>
+              </select>
+              <select id="map-area-link-id"></select>
+            </div>
           </div>
         </div>
         <div class="map-modal-footer">
@@ -1787,7 +1799,7 @@
 </div>
 
 
-<script src="i18n.js?v=2026.12.12.1"></script>
+<script src="i18n.js?v=2026.12.12.2"></script>
 <script src="supabase-client.js?v=2026.08.12.2"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="game-system.js?v=2026.08.12.2"></script>
@@ -1802,9 +1814,9 @@
 <script src="invites.js?v=2026.08.12.2"></script>
 <script src="map-config.js?v=2026.08.12.2"></script>
 <script src="map-shapes.js?v=2026.08.12.2"></script>
-<script src="map.js?v=2026.12.12.1"></script>
+<script src="map.js?v=2026.12.12.2"></script>
 <script src="map-admin.js?v=2026.08.12.2"></script>
-<script src="export.js?v=2026.08.12.2"></script>
+<script src="export.js?v=2026.12.12.2"></script>
 <script src="universe-pause.js?v=2026.08.12.2"></script>
 <script src="legal.js?v=2026.08.12.2"></script>
 <script src="whatsnew.js?v=2026.08.12.2"></script>
