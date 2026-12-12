@@ -6,6 +6,7 @@
 // ── État ──────────────────────────────────────────────────────
 let currentMapKey     = null; // clé de la carte affichée
 let mapMarkers        = {};   // id → marker (propres, carte courante seulement)
+let mapAreas          = {};   // id → aire (propres, carte courante seulement)
 let mapFollowedLayers = {};   // layerId → { layer, markers: {id→marker} }
 let mapOwnLayers      = {};   // layerId → layer
 let mapLayerVisibility = {};  // layerId → false when hidden in this browser
@@ -13,6 +14,11 @@ let mapActiveLayerByMapKey = {}; // map_key → layerId | null
 let mapLoaded         = false;
 let mapAccessByKey    = {};
 let mapColorFilter = {};   // mapKey → Set des couleurs masquées
+let mapAreaDrawing = null;  // { layerId, points, preview }
+let mapAreaDraftPoints = null; // polygone terminé, en attente de son formulaire
+let mapAreaDraftLayerId = null;
+let mapAreaModalCtx = null; // { mode: 'add'|'edit', id? }
+let mapAreaSaving = false;
 
 // Configuration des cartes (chargée depuis public.maps, univers courant).
 // Chaque entrée : { key, name, image, imageWidth, imageHeight, markerColorLabels, markerColorShapes, markerColorIcons }
@@ -50,6 +56,7 @@ function resetMapState() {
   document.getElementById('map-move-hint')?.remove();
   currentMapKey     = null;
   mapMarkers        = {};
+  mapAreas          = {};
   mapFollowedLayers = {};
   mapOwnLayers      = {};
   mapLayerVisibility = {};
@@ -66,6 +73,18 @@ function resetMapState() {
   // changement d'univers (visible si le nouvel univers n'a aucune carte,
   // car initMap() sort alors avant _renderAllMarkers()).
   _mapViewport?.querySelectorAll('.map-marker').forEach(el => el.remove());
+  _mapCanvas?.querySelector('#map-areas-overlay')?.remove();
+  _mapViewport?.classList.remove('map-area-drawing');
+  const drawButton = document.getElementById('map-area-draw-btn');
+  drawButton?.classList.remove('active');
+  drawButton?.setAttribute('aria-pressed', 'false');
+  document.getElementById('map-area-draw-hint')?.remove();
+  document.getElementById('map-area-modal')?.classList.remove('open');
+  mapAreaDrawing = null;
+  mapAreaDraftPoints = null;
+  mapAreaDraftLayerId = null;
+  mapAreaModalCtx = null;
+  mapAreaSaving = false;
   document.getElementById('map-labels-overlay')?.remove();
   const legendPanel = document.getElementById('map-legend-panel');
   if (legendPanel) { legendPanel.classList.remove('open'); legendPanel.innerHTML = ''; }
@@ -97,11 +116,19 @@ async function refreshMapsConfigAndRerender() {
     currentMapKey = _firstAccessibleMapKey();
   }
   _closePopup();
+  _mapCanvas?.querySelector('#map-areas-overlay')?.remove();
   const oldImg = _mapCanvas?.querySelector('img.map-image');
   if (oldImg) oldImg.remove();
   const oldErr = _mapCanvas?.querySelector('.map-image-error');
   if (oldErr) oldErr.remove();
   _mapImage = null;
+  if (currentMapKey) {
+    await loadMapMarkersFromDB();
+    await loadMapAreasFromDB();
+  } else {
+    mapMarkers = {};
+    mapAreas = {};
+  }
   if (currentMapKey) _buildMapImage();
   _renderAllMarkers();
   _renderVisibilityToggle();
@@ -439,6 +466,7 @@ async function initMap() {
   }
 
   await loadMapMarkersFromDB();
+  await loadMapAreasFromDB();
   _refreshMapSelectorAccess();
   _buildMapImage();
 
@@ -560,6 +588,8 @@ async function switchMap(key) {
     return;
   }
   currentMapKey = key;
+  cancelMapAreaDrawing();
+  closeMapAreaModal();
 
   // Synchronise le sélecteur
   const sel = document.getElementById('map-selector');
@@ -572,6 +602,7 @@ async function switchMap(key) {
   if (oldImg) oldImg.remove();
   const oldErr = _mapCanvas.querySelector('.map-image-error');
   if (oldErr) oldErr.remove();
+  _mapCanvas.querySelector('#map-areas-overlay')?.remove();
   _mapImage = null;
 
   // Construit la nouvelle image
@@ -579,6 +610,7 @@ async function switchMap(key) {
 
   // Recharge les marqueurs propres pour la nouvelle carte
   await loadMapMarkersFromDB();
+  await loadMapAreasFromDB();
   _renderAllMarkers();
 
   _renderVisibilityToggle();
@@ -696,6 +728,13 @@ function _bindMapEvents() {
   const vp = _mapViewport;
 
   vp.addEventListener('click', e => {
+    if (mapAreaDrawing) {
+      if (e.target.closest('#map-area-draw-hint')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      _addMapAreaPoint(e.clientX, e.clientY);
+      return;
+    }
     if (!mapMoveMode || e.target.closest('#map-move-hint')) return;
     e.preventDefault();
     e.stopPropagation();
@@ -712,10 +751,13 @@ function _bindMapEvents() {
 
   let _pinch = null;
   vp.addEventListener('touchstart', e => {
+    if (mapAreaDrawing && e.target.closest('#map-area-draw-hint')) { _pinch = null; return; }
+    if (mapAreaDrawing) { _pinch = null; return; }
     if (mapMoveMode) return;
     if (e.touches.length === 2) _pinch = _pinchDist(e);
   }, { passive: true });
   vp.addEventListener('touchmove', e => {
+    if (mapAreaDrawing) { _pinch = null; return; }
     if (mapMoveMode) { e.preventDefault(); return; }
     if (e.touches.length === 2 && _pinch !== null) {
       const d = _pinchDist(e), rect = vp.getBoundingClientRect();
@@ -729,6 +771,8 @@ function _bindMapEvents() {
 
   vp.addEventListener('mousedown', e => {
     if (!_canAccessMap()) return;
+    if (e.target.closest('#map-area-draw-hint')) return;
+    if (mapAreaDrawing) { e.preventDefault(); return; }
     if (mapMoveMode) { e.preventDefault(); return; }
     const popup = document.getElementById('map-popup');
     if (popup && !popup.contains(e.target)) _closePopup();
@@ -748,12 +792,18 @@ function _bindMapEvents() {
   });
 
   window.addEventListener('mousemove', e => {
-    if (!mapDrag.active) return;
-    const dx = e.clientX - mapDrag.startX, dy = e.clientY - mapDrag.startY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) mapDrag.moved = true;
-    mapTransform.x = mapDrag.originX + dx;
-    mapTransform.y = mapDrag.originY + dy;
-    _clampTransform(); _applyTransform(); _repositionPopup();
+    if (mapDrag.active) {
+      const dx = e.clientX - mapDrag.startX, dy = e.clientY - mapDrag.startY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) mapDrag.moved = true;
+      mapTransform.x = mapDrag.originX + dx;
+      mapTransform.y = mapDrag.originY + dy;
+      _clampTransform(); _applyTransform(); _repositionPopup();
+    }
+    if (mapAreaDrawing) {
+      const preview = _clampMapAreaPoint(_v2m(e.clientX, e.clientY));
+      mapAreaDrawing.preview = [preview.x, preview.y];
+      _renderMapAreas();
+    }
   });
   window.addEventListener('mouseup', () => { mapDrag.active = false; });
 
@@ -768,6 +818,18 @@ function _bindMapEvents() {
   }
 
   vp.addEventListener('touchstart', e => {
+    if (mapAreaDrawing && e.target.closest('#map-area-draw-hint')) {
+      _touch = null;
+      _clearLongPress();
+      return;
+    }
+    if (mapAreaDrawing) {
+      const touch = e.touches.length === 1 ? e.touches[0] : null;
+      _touch = touch ? { x: touch.clientX, y: touch.clientY, lastX: touch.clientX, lastY: touch.clientY, areaDrawing: true } : null;
+      _clearLongPress();
+      e.preventDefault();
+      return;
+    }
     if (mapMoveMode) {
       _touch = null;
       _clearLongPress();
@@ -798,8 +860,18 @@ function _bindMapEvents() {
         openMapMarkerModal('add', pos.x, pos.y);
       }, LONG_PRESS_MS);
     }
-  }, { passive: true });
+  }, { passive: false });
   vp.addEventListener('touchmove', e => {
+    if (mapAreaDrawing) {
+      if (e.target.closest('#map-area-draw-hint')) return;
+      if (e.touches.length !== 1) _touch = null;
+      if (_touch?.areaDrawing && e.touches.length === 1) {
+        _touch.lastX = e.touches[0].clientX;
+        _touch.lastY = e.touches[0].clientY;
+      }
+      e.preventDefault();
+      return;
+    }
     if (!_canAccessMap()) return;
     if (mapMoveMode) { e.preventDefault(); return; }
     if (e.touches.length !== 1) {
@@ -820,7 +892,15 @@ function _bindMapEvents() {
       _clampTransform(); _applyTransform();
     }
   }, { passive: false });
-  vp.addEventListener('touchend', () => { _touch = null; _clearLongPress(); });
+  vp.addEventListener('touchend', () => {
+    if (mapAreaDrawing && _touch?.areaDrawing
+      && Math.abs(_touch.lastX - _touch.x) <= LONG_PRESS_MOVE_TOLERANCE
+      && Math.abs(_touch.lastY - _touch.y) <= LONG_PRESS_MOVE_TOLERANCE) {
+      _addMapAreaPoint(_touch.lastX, _touch.lastY);
+    }
+    _touch = null;
+    _clearLongPress();
+  });
 
   window.addEventListener('resize', () => {
     if (mapLoaded) { _clampTransform(); _applyTransform(); }
@@ -828,6 +908,11 @@ function _bindMapEvents() {
 
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape' && mapMoveMode) cancelMapMarkerPlacement();
+    if (e.key === 'Escape' && mapAreaDrawing) cancelMapAreaDrawing();
+    if ((e.key === 'Backspace' || e.key === 'Delete') && mapAreaDrawing) {
+      e.preventDefault();
+      undoMapAreaPoint();
+    }
   });
 }
 
@@ -927,6 +1012,92 @@ async function deleteMapMarker(id) {
 }
 
 // ══════════════════════════════════════════════════════════════
+// DB — AIRES
+// ══════════════════════════════════════════════════════════════
+
+const MAP_AREA_SELECT = 'id, user_id, universe_id, map_key, map_layer_id, name, description, points, fill_color, stroke_color, fill_opacity, created_at, updated_at';
+
+async function loadMapAreasFromDB() {
+  if (!currentUser) return;
+  if (!_canAccessMap()) { mapAreas = {}; return; }
+  const { data, error } = await sb.from('map_areas')
+    .select(MAP_AREA_SELECT)
+    .eq('user_id', currentUser.id)
+    .eq('map_key', currentMapKey)
+    .eq('universe_id', currentUniverse.id)
+    .order('created_at', { ascending: true });
+  mapAreas = {};
+  if (error) { console.error('Erreur de chargement des aires:', error); return; }
+  (data || []).forEach(area => { mapAreas[area.id] = { ...area, map_key: _normalizeMapKey(area.map_key) }; });
+  _renderMapLayerPanel();
+}
+
+function _findMapAreaContext(areaId) {
+  if (mapAreas[areaId]) {
+    return { area: mapAreas[areaId], own: true, layer: mapOwnLayers[mapAreas[areaId].map_layer_id] };
+  }
+  for (const entry of Object.values(mapFollowedLayers)) {
+    if (entry.areas?.[areaId]) return { area: entry.areas[areaId], own: false, followedEntry: entry };
+  }
+  return null;
+}
+
+function _canEditMapArea(areaId) {
+  const context = _findMapAreaContext(areaId);
+  return !!context && _canAccessMap() && (context.own || isUniverseGM());
+}
+
+async function _saveMapAreaToDB(payload) {
+  const ctx = mapAreaModalCtx;
+  if (!ctx || !currentUser || !_canAccessMap()) return false;
+  if (ctx.mode === 'add') {
+    const layer = mapOwnLayers[mapAreaDraftLayerId] || _ownLayer();
+    if (!layer) { showToast(t('map_layer_select_for_items')); return false; }
+    const { data, error } = await sb.from('map_areas')
+      .insert({
+        ...payload,
+        points: mapAreaDraftPoints,
+        map_layer_id: layer.id,
+        user_id: currentUser.id,
+        map_key: currentMapKey,
+        universe_id: currentUniverse.id,
+      })
+      .select(MAP_AREA_SELECT).single();
+    if (error) { console.error('Erreur de sauvegarde de l’aire:', error); showToast(t('map_toast_error')); return false; }
+    mapAreas[data.id] = { ...data, map_key: _normalizeMapKey(data.map_key) };
+    mapAreaDraftPoints = null;
+    mapAreaDraftLayerId = null;
+    showToast(t('map_area_toast_added'));
+  } else {
+    const existing = _findMapAreaContext(ctx.id);
+    if (!existing || !_canEditMapArea(ctx.id)) return false;
+    const { data, error } = await sb.from('map_areas')
+      .update(payload).eq('id', ctx.id).eq('universe_id', currentUniverse.id)
+      .select(MAP_AREA_SELECT).single();
+    if (error) { console.error('Erreur de modification de l’aire:', error); showToast(t('map_toast_error')); return false; }
+    if (existing.own) mapAreas[data.id] = { ...data, map_key: _normalizeMapKey(data.map_key) };
+    else existing.followedEntry.areas[data.id] = { ...data, map_key: _normalizeMapKey(data.map_key) };
+    showToast(t('map_area_toast_saved'));
+  }
+  _renderAllMarkers();
+  return true;
+}
+
+async function deleteMapArea(areaId) {
+  if (!_canEditMapArea(areaId) || !confirm(t('map_area_confirm_delete'))) return;
+  const { error } = await sb.from('map_areas').delete()
+    .eq('id', areaId).eq('universe_id', currentUniverse.id);
+  if (error) { showToast(t('map_toast_error')); return; }
+  delete mapAreas[areaId];
+  for (const entry of Object.values(mapFollowedLayers)) {
+    if (entry.areas) delete entry.areas[areaId];
+  }
+  closeMapAreaModal();
+  _renderAllMarkers();
+  showToast(t('map_area_toast_deleted'));
+}
+
+// ══════════════════════════════════════════════════════════════
 // DB — COUCHES PROPRES (une par carte)
 // ══════════════════════════════════════════════════════════════
 
@@ -958,6 +1129,7 @@ async function loadAllOwnLayersFromDB() {
       else mapFollowedLayers[layer.id] = {
         layer: { ...layer, _owner_name: ownerMap[layer.user_id] || '?' },
         markers: {},
+        areas: {},
       };
     }
   };
@@ -988,14 +1160,23 @@ async function loadAllOwnLayersFromDB() {
 
   const followedIds = Object.keys(mapFollowedLayers);
   if (followedIds.length) {
-    const { data: markers, error: markerError } = await sb.from('map_markers')
+    const [{ data: markers, error: markerError }, { data: areas, error: areaError }] = await Promise.all([
+      sb.from('map_markers')
       .select('id, x, y, name, description, color, map_key, map_layer_id, user_id, linked_type, linked_id')
       .eq('universe_id', currentUniverse.id)
-      .in('map_layer_id', followedIds);
+      .in('map_layer_id', followedIds),
+      sb.from('map_areas').select(MAP_AREA_SELECT)
+        .eq('universe_id', currentUniverse.id).in('map_layer_id', followedIds),
+    ]);
     if (markerError) console.error('Erreur chargement des marqueurs partagés:', markerError);
     (markers || []).forEach(marker => {
       const entry = mapFollowedLayers[marker.map_layer_id];
       if (entry) entry.markers[marker.id] = { ...marker, map_key: _normalizeMapKey(marker.map_key) };
+    });
+    if (areaError) console.error('Erreur chargement des aires partagées:', areaError);
+    (areas || []).forEach(area => {
+      const entry = mapFollowedLayers[area.map_layer_id];
+      if (entry) entry.areas[area.id] = { ...area, map_key: _normalizeMapKey(area.map_key) };
     });
   }
   _recomputeMapAccess();
@@ -1046,10 +1227,11 @@ function _renderMapLayerPanel() {
     .sort((a, b) => Number(a.layer.sort_order || 0) - Number(b.layer.sort_order || 0));
   const active = _ownLayer();
   const rows = [
-    ...followed.map(({ layer, markers }) => ({ layer, markers, own: false })),
+    ...followed.map(({ layer, markers, areas }) => ({ layer, markers, areas, own: false })),
     ...own.map(layer => ({
       layer,
       markers: Object.values(mapMarkers || {}).filter(marker => marker.map_layer_id === layer.id),
+      areas: Object.values(mapAreas || {}).filter(area => area.map_layer_id === layer.id),
       own: true,
     })),
   ];
@@ -1059,10 +1241,11 @@ function _renderMapLayerPanel() {
     return;
   }
 
-  list.innerHTML = rows.map(({ layer, markers, own: isOwn }) => {
+  list.innerHTML = rows.map(({ layer, markers, areas, own: isOwn }) => {
     const isActive = isOwn && active?.id === layer.id;
     const owner = isOwn ? t('map_layer_you') : `${t('followed_owner_prefix')}${esc(layer._owner_name || '?')}`;
-    const count = Object.values(markers || {}).filter(marker => _isMarkerOnCurrentMap(marker)).length;
+    const markerCount = Object.values(markers || {}).filter(marker => _isMarkerOnCurrentMap(marker)).length;
+    const areaCount = Object.values(areas || {}).filter(area => _normalizeMapKey(area.map_key) === _normalizeMapKey(currentMapKey)).length;
     return `
       <div class="map-layer-row${isActive ? ' selected' : ''}${_isLayerVisible(layer.id) ? '' : ' hidden'}">
         <label class="map-layer-row-main">
@@ -1071,7 +1254,7 @@ function _renderMapLayerPanel() {
             onchange="setMapLayerVisible('${layer.id}', this.checked)">
           <span class="map-layer-row-copy">
             <span class="map-layer-row-title">${esc(_layerDisplayName(layer))}</span>
-            <span class="map-layer-row-meta">${owner} · ${ti(count === 1 ? 'map_marker_count_one' : 'map_marker_count_many', { n: count }).replace(/<[^>]*>/g, '')}</span>
+            <span class="map-layer-row-meta">${owner} · ${ti('map_layer_item_counts', { markers: markerCount, areas: areaCount })}</span>
           </span>
         </label>
         <div class="map-layer-row-actions">
@@ -1186,6 +1369,9 @@ async function deleteMapLayer(layerId) {
   for (const [markerId, marker] of Object.entries(mapMarkers)) {
     if (marker.map_layer_id === layerId) delete mapMarkers[markerId];
   }
+  for (const [areaId, area] of Object.entries(mapAreas)) {
+    if (area.map_layer_id === layerId) delete mapAreas[areaId];
+  }
   if (mapActiveLayerByMapKey[currentMapKey] === layerId) delete mapActiveLayerByMapKey[currentMapKey];
   _saveMapLayerPreferences();
   _closePopup();
@@ -1203,7 +1389,7 @@ function _renderAllMarkers() {
   if (mapMoveMode) cancelMapMarkerPlacement();
   _mapViewport.querySelectorAll('.map-marker').forEach(el => el.remove());
   _renderMapAccessState();
-  if (!_canAccessMap()) return;
+  if (!_canAccessMap()) { _renderMapAreas(); return; }
 
   // Les couches partagées sont rendues dessous les couches personnelles.
   const canEditShared = isUniverseGM();
@@ -1218,9 +1404,289 @@ function _renderAllMarkers() {
     .filter(m => _isMarkerOnCurrentMap(m) && _isLayerVisible(m.map_layer_id))
     .sort((a, b) => Number(mapOwnLayers[a.map_layer_id]?.sort_order || 0) - Number(mapOwnLayers[b.map_layer_id]?.sort_order || 0))
     .forEach(m => _renderMarker(m, true));
+  _renderMapAreas();
   _updateMarkerCount();
   _renderPermanentLabels();
   _renderMapLayerPanel();
+}
+
+const MAP_AREA_SVG_NS = 'http://www.w3.org/2000/svg';
+
+function _ensureMapAreasOverlay() {
+  const cfg = _getCurrentMapConfig();
+  if (!_mapCanvas || !cfg?.imageWidth || !cfg?.imageHeight) return null;
+  let svg = _mapCanvas.querySelector('#map-areas-overlay');
+  if (!svg) {
+    svg = document.createElementNS(MAP_AREA_SVG_NS, 'svg');
+    svg.id = 'map-areas-overlay';
+    svg.setAttribute('class', 'map-areas-overlay');
+    _mapCanvas.appendChild(svg);
+  }
+  svg.setAttribute('viewBox', `0 0 ${cfg.imageWidth} ${cfg.imageHeight}`);
+  svg.setAttribute('width', String(cfg.imageWidth));
+  svg.setAttribute('height', String(cfg.imageHeight));
+  return svg;
+}
+
+function _validMapAreaPoints(points) {
+  return Array.isArray(points) && points.length >= 3 && points.length <= 300
+    && points.every(point => Array.isArray(point) && point.length === 2
+      && Number.isFinite(Number(point[0])) && Number(point[0]) >= 0 && Number(point[0]) <= 1
+      && Number.isFinite(Number(point[1])) && Number(point[1]) >= 0 && Number(point[1]) <= 1);
+}
+
+function _mapAreaColor(value, fallback) {
+  return /^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : fallback;
+}
+
+function _mapAreaOpacity(value, fallback = 0.25) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
+}
+
+function _mapAreaSvgPath(points, close = true) {
+  const cfg = _getCurrentMapConfig();
+  if (!cfg || !Array.isArray(points) || !points.length) return '';
+  const commands = points.map((point, index) => {
+    const x = (Number(point[0]) * cfg.imageWidth).toFixed(2);
+    const y = (Number(point[1]) * cfg.imageHeight).toFixed(2);
+    return `${index ? 'L' : 'M'} ${x} ${y}`;
+  });
+  return commands.join(' ') + (close ? ' Z' : '');
+}
+
+function _renderMapAreas() {
+  const svg = _ensureMapAreasOverlay();
+  if (!svg) return;
+  svg.replaceChildren();
+  if (!_canAccessMap()) return;
+
+  const areaEntries = [];
+  Object.values(mapFollowedLayers).forEach(({ layer, areas }) => {
+    if (_normalizeMapKey(layer.map_key) !== _normalizeMapKey(currentMapKey) || !_isLayerVisible(layer.id)) return;
+    Object.values(areas || {}).forEach(area => areaEntries.push({ area, layer, owned: false }));
+  });
+  Object.values(mapAreas).forEach(area => {
+    const layer = mapOwnLayers[area.map_layer_id];
+    if (!_isLayerVisible(area.map_layer_id)) return;
+    areaEntries.push({ area, layer, owned: true });
+  });
+  areaEntries.sort((a, b) => Number(a.layer?.sort_order || 0) - Number(b.layer?.sort_order || 0));
+
+  for (const { area, owned } of areaEntries) {
+    if (_normalizeMapKey(area.map_key) !== _normalizeMapKey(currentMapKey) || !_validMapAreaPoints(area.points)) continue;
+    const editing = mapAreaModalCtx?.mode === 'edit' && mapAreaModalCtx.id === area.id;
+    const fillColor = _mapAreaColor(editing ? document.getElementById('map-area-fill')?.value : area.fill_color, '#4c8bf5');
+    const strokeColor = _mapAreaColor(editing ? document.getElementById('map-area-stroke')?.value : area.stroke_color, '#cfe2ff');
+    const fillOpacity = editing
+      ? _mapAreaOpacity(Number(document.getElementById('map-area-opacity')?.value) / 100)
+      : _mapAreaOpacity(area.fill_opacity);
+    const path = document.createElementNS(MAP_AREA_SVG_NS, 'path');
+    path.setAttribute('d', _mapAreaSvgPath(area.points));
+    path.setAttribute('fill', fillColor);
+    path.setAttribute('fill-opacity', String(fillOpacity));
+    path.setAttribute('stroke', strokeColor);
+    path.setAttribute('stroke-width', '2.5');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('vector-effect', 'non-scaling-stroke');
+    path.setAttribute('class', 'map-area-shape');
+    path.dataset.areaId = area.id;
+    const areaName = editing ? document.getElementById('map-area-name')?.value : area.name;
+    path.setAttribute('aria-label', areaName || t('map_area_unnamed'));
+    path.addEventListener('click', e => {
+      if (mapAreaDrawing) return;
+      e.stopPropagation();
+      if (owned || isUniverseGM()) openMapAreaModal('edit', area.id);
+    });
+    svg.appendChild(path);
+
+    if (areaName?.trim()) {
+      const cfg = _getCurrentMapConfig();
+      const center = area.points.reduce((acc, point) => ({ x: acc.x + Number(point[0]), y: acc.y + Number(point[1]) }), { x: 0, y: 0 });
+      const label = document.createElementNS(MAP_AREA_SVG_NS, 'text');
+      label.setAttribute('x', String(center.x / area.points.length * cfg.imageWidth));
+      label.setAttribute('y', String(center.y / area.points.length * cfg.imageHeight));
+      label.setAttribute('class', 'map-area-label');
+      label.textContent = areaName;
+      svg.appendChild(label);
+    }
+  }
+
+  if (mapAreaDrawing?.points.length) {
+    const points = [...mapAreaDrawing.points];
+    if (mapAreaDrawing.preview) points.push(mapAreaDrawing.preview);
+    const line = document.createElementNS(MAP_AREA_SVG_NS, 'path');
+    line.setAttribute('d', _mapAreaSvgPath(points, mapAreaDrawing.points.length >= 3 && !mapAreaDrawing.preview));
+    line.setAttribute('class', 'map-area-draft');
+    svg.appendChild(line);
+    mapAreaDrawing.points.forEach(point => {
+      const dot = document.createElementNS(MAP_AREA_SVG_NS, 'circle');
+      const cfg = _getCurrentMapConfig();
+      dot.setAttribute('cx', String(Number(point[0]) * cfg.imageWidth));
+      dot.setAttribute('cy', String(Number(point[1]) * cfg.imageHeight));
+      dot.setAttribute('r', '5');
+      dot.setAttribute('class', 'map-area-draft-point');
+      svg.appendChild(dot);
+    });
+  } else if (mapAreaDraftPoints && _validMapAreaPoints(mapAreaDraftPoints)) {
+    const path = document.createElementNS(MAP_AREA_SVG_NS, 'path');
+    path.setAttribute('d', _mapAreaSvgPath(mapAreaDraftPoints));
+    path.setAttribute('class', 'map-area-pending');
+    if (mapAreaModalCtx?.mode === 'add') {
+      path.setAttribute('fill', _mapAreaColor(document.getElementById('map-area-fill')?.value, '#4c8bf5'));
+      path.setAttribute('fill-opacity', String(_mapAreaOpacity(Number(document.getElementById('map-area-opacity')?.value) / 100)));
+      path.setAttribute('stroke', _mapAreaColor(document.getElementById('map-area-stroke')?.value, '#cfe2ff'));
+    } else {
+      path.setAttribute('fill', '#4c8bf5');
+      path.setAttribute('fill-opacity', '0.2');
+      path.setAttribute('stroke', '#8db9ff');
+    }
+    svg.appendChild(path);
+  }
+}
+
+function _clampMapAreaPoint(pos) {
+  return {
+    x: Math.max(0, Math.min(1, Number(pos.x) || 0)),
+    y: Math.max(0, Math.min(1, Number(pos.y) || 0)),
+  };
+}
+
+function _addMapAreaPoint(clientX, clientY) {
+  if (!mapAreaDrawing || !_canAccessMap()) return;
+  if (mapAreaDrawing.points.length >= 300) { showToast(t('map_area_max_points_reached')); return; }
+  const pos = _v2m(clientX, clientY);
+  if (pos.x < 0 || pos.x > 1 || pos.y < 0 || pos.y > 1) return;
+  mapAreaDrawing.points.push([Number(pos.x.toFixed(6)), Number(pos.y.toFixed(6))]);
+  mapAreaDrawing.preview = null;
+  _renderMapAreas();
+}
+
+function startMapAreaDrawing() {
+  if (!_canAccessMap() || !currentUser) return;
+  const layer = _ownLayer();
+  if (!layer) { showToast(t('map_layer_select_for_items')); return; }
+  if (mapAreaDrawing) cancelMapAreaDrawing();
+  if (mapMoveMode) cancelMapMarkerPlacement();
+  closeMapAreaModal();
+  mapAreaDraftPoints = null;
+  mapAreaDraftLayerId = layer.id;
+  mapAreaDrawing = { layerId: layer.id, points: [], preview: null };
+  _closePopup();
+  _mapViewport?.classList.add('map-area-drawing');
+  const drawButton = document.getElementById('map-area-draw-btn');
+  drawButton?.classList.add('active');
+  drawButton?.setAttribute('aria-pressed', 'true');
+  const hint = document.createElement('div');
+  hint.id = 'map-area-draw-hint';
+  hint.innerHTML = `<span>${t('map_area_draw_instruction')}</span>
+    <button type="button" onclick="undoMapAreaPoint()">${t('map_area_draw_undo')}</button>
+    <button type="button" class="primary" onclick="finishMapAreaDrawing()">${t('map_area_draw_finish')}</button>
+    <button type="button" onclick="cancelMapAreaDrawing()">${t('map_area_draw_cancel')}</button>`;
+  _mapViewport?.appendChild(hint);
+  _renderMapAreas();
+}
+
+function undoMapAreaPoint() {
+  if (!mapAreaDrawing?.points.length) return;
+  mapAreaDrawing.points.pop();
+  _renderMapAreas();
+}
+
+function cancelMapAreaDrawing() {
+  if (!mapAreaDrawing && !mapAreaDraftPoints) return;
+  mapAreaDrawing = null;
+  mapAreaDraftPoints = null;
+  mapAreaDraftLayerId = null;
+  _mapViewport?.classList.remove('map-area-drawing');
+  const drawButton = document.getElementById('map-area-draw-btn');
+  drawButton?.classList.remove('active');
+  drawButton?.setAttribute('aria-pressed', 'false');
+  document.getElementById('map-area-draw-hint')?.remove();
+  _renderMapAreas();
+}
+
+function finishMapAreaDrawing() {
+  if (!mapAreaDrawing) return;
+  if (!_validMapAreaPoints(mapAreaDrawing.points)) {
+    showToast(t('map_area_need_three_points'));
+    return;
+  }
+  mapAreaDraftPoints = mapAreaDrawing.points.map(point => [...point]);
+  mapAreaDraftLayerId = mapAreaDrawing.layerId;
+  mapAreaDrawing = null;
+  _mapViewport?.classList.remove('map-area-drawing');
+  const drawButton = document.getElementById('map-area-draw-btn');
+  drawButton?.classList.remove('active');
+  drawButton?.setAttribute('aria-pressed', 'false');
+  document.getElementById('map-area-draw-hint')?.remove();
+  openMapAreaModal('add');
+  _renderMapAreas();
+}
+
+function openMapAreaModal(mode, areaId = null) {
+  if (mode === 'edit' && (!areaId || !_canEditMapArea(areaId))) return;
+  if (mode === 'add' && !_validMapAreaPoints(mapAreaDraftPoints)) return;
+  mapAreaModalCtx = { mode, id: areaId };
+  const area = mode === 'edit' ? _findMapAreaContext(areaId)?.area : null;
+  document.getElementById('map-area-modal-title').textContent = t(mode === 'add' ? 'map_area_modal_new' : 'map_area_modal_edit');
+  document.getElementById('map-area-name').value = area?.name || '';
+  document.getElementById('map-area-description').value = area?.description || '';
+  document.getElementById('map-area-fill').value = _mapAreaColor(area?.fill_color, '#4c8bf5');
+  document.getElementById('map-area-stroke').value = _mapAreaColor(area?.stroke_color, '#cfe2ff');
+  document.getElementById('map-area-opacity').value = String(Math.round(_mapAreaOpacity(area?.fill_opacity) * 100));
+  document.getElementById('map-area-opacity-value').textContent = `${document.getElementById('map-area-opacity').value}%`;
+  document.getElementById('map-area-delete-btn').hidden = mode !== 'edit';
+  document.getElementById('map-area-modal').classList.add('open');
+  document.getElementById('map-area-name').focus();
+  _renderMapAreas();
+}
+
+function closeMapAreaModal(force = false) {
+  if (mapAreaSaving && !force) return;
+  document.getElementById('map-area-modal')?.classList.remove('open');
+  const wasAdd = mapAreaModalCtx?.mode === 'add';
+  mapAreaModalCtx = null;
+  if (wasAdd) {
+    mapAreaDraftPoints = null;
+    mapAreaDraftLayerId = null;
+  }
+  _renderMapAreas();
+}
+
+function updateMapAreaOpacityLabel() {
+  const input = document.getElementById('map-area-opacity');
+  const label = document.getElementById('map-area-opacity-value');
+  if (input && label) label.textContent = `${input.value}%`;
+  _renderMapAreas();
+}
+
+async function submitMapAreaModal() {
+  if (!mapAreaModalCtx || mapAreaSaving) return;
+  const name = document.getElementById('map-area-name').value.trim();
+  const description = document.getElementById('map-area-description').value.trim();
+  if (!name) { document.getElementById('map-area-name').focus(); return; }
+  if (name.length > 80 || description.length > 1000) return;
+  const points = mapAreaModalCtx.mode === 'add'
+    ? mapAreaDraftPoints
+    : _findMapAreaContext(mapAreaModalCtx.id)?.area?.points;
+  if (!_validMapAreaPoints(points)) { showToast(t('map_area_need_three_points')); return; }
+  const payload = {
+    name,
+    description,
+    fill_color: _mapAreaColor(document.getElementById('map-area-fill').value, '#4c8bf5'),
+    stroke_color: _mapAreaColor(document.getElementById('map-area-stroke').value, '#cfe2ff'),
+    fill_opacity: _mapAreaOpacity(Number(document.getElementById('map-area-opacity').value) / 100),
+  };
+  mapAreaSaving = true;
+  const modalButtons = document.querySelectorAll('#map-area-modal button');
+  modalButtons.forEach(button => { button.disabled = true; });
+  try {
+    if (await _saveMapAreaToDB(payload)) closeMapAreaModal(true);
+  } finally {
+    mapAreaSaving = false;
+    modalButtons.forEach(button => { button.disabled = false; });
+  }
 }
 
 function _renderMarker(m, owned) {
@@ -1652,11 +2118,19 @@ async function submitMapMarkerModal() {
 
 document.addEventListener('keydown', e => {
   const modal = document.getElementById('map-marker-modal');
-  if (!modal?.classList.contains('open')) return;
-  if (e.key === 'Enter' && !e.shiftKey && e.target.tagName !== 'TEXTAREA') {
-    e.preventDefault(); submitMapMarkerModal();
+  if (modal?.classList.contains('open')) {
+    if (e.key === 'Enter' && !e.shiftKey && e.target.tagName !== 'TEXTAREA') {
+      e.preventDefault(); submitMapMarkerModal();
+    }
+    if (e.key === 'Escape') closeMapMarkerModal();
   }
-  if (e.key === 'Escape') closeMapMarkerModal();
+  const areaModal = document.getElementById('map-area-modal');
+  if (areaModal?.classList.contains('open')) {
+    if (e.key === 'Enter' && !e.shiftKey && e.target.tagName !== 'TEXTAREA') {
+      e.preventDefault(); submitMapAreaModal();
+    }
+    if (e.key === 'Escape') closeMapAreaModal();
+  }
 });
 
 // ══════════════════════════════════════════════════════════════

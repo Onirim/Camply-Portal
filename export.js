@@ -213,6 +213,18 @@ async function _collectOwnMapMarkers(layerIds = null) {
   return data || [];
 }
 
+async function _collectOwnMapAreas(layerIds = null) {
+  if (layerIds && !layerIds.length) return [];
+  let query = sb.from('map_areas')
+    .select('id, name, description, points, fill_color, stroke_color, fill_opacity, map_key, map_layer_id')
+    .eq('user_id', currentUser.id)
+    .eq('universe_id', currentUniverse.id);
+  if (layerIds) query = query.in('map_layer_id', layerIds);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message || 'Erreur de chargement des aires de carte');
+  return data || [];
+}
+
 async function _loadCampaignExportScope(campaignId) {
   const { data, error } = await sb.rpc('get_campaign_export_scope', {
     p_universe_id: currentUniverse.id,
@@ -257,17 +269,22 @@ async function _gatherExportModel(exportContext = { scope: 'universe', campaign:
   const visibleOwnLayers = Object.values(mapOwnLayers || {})
     .filter(layer => !campaignScope || campaignScope.map.has(layer.id));
   const ownLayerIds = [...new Set(visibleOwnLayers.map(layer => layer.id).filter(Boolean))];
-  const ownMarkers = await _collectOwnMapMarkers(ownLayerIds);
+  const [ownMarkers, ownAreas] = await Promise.all([
+    _collectOwnMapMarkers(ownLayerIds),
+    _collectOwnMapAreas(ownLayerIds),
+  ]);
   const ownLayers = visibleOwnLayers.map(layer => ({
     layer,
     markers: ownMarkers.filter(m => m.map_layer_id === layer.id),
+    areas: ownAreas.filter(area => area.map_layer_id === layer.id),
     source: 'owned'
   }));
   const followedLayers = Object.values(mapFollowedLayers || {})
     .filter(({ layer }) => !campaignScope || campaignScope.map.has(layer.id))
-    .map(({ layer, markers }) => ({
+    .map(({ layer, markers, areas }) => ({
       layer,
       markers: Object.values(markers || {}),
+      areas: Object.values(areas || {}),
       source: 'followed'
     }));
 
@@ -362,6 +379,19 @@ async function _buildFullZip(model) {
         lines.push(`- Couleur: ${m.color || '—'}`);
         lines.push('');
         if (m.description) lines.push(m.description, '');
+      });
+    }
+    lines.push('## Aires', '');
+    if (!item.areas?.length) {
+      lines.push('- (aucune aire)', '');
+    } else {
+      item.areas.forEach((area, idx) => {
+        lines.push(`### ${idx + 1}. ${area.name || 'Sans nom'}`);
+        lines.push(`- Remplissage: ${area.fill_color || '—'} (${Math.round(Number(area.fill_opacity || 0) * 100)} %)`);
+        lines.push(`- Bordure: ${area.stroke_color || '—'}`);
+        lines.push(`- Sommets (coordonnées relatives à la carte): ${JSON.stringify(area.points || [])}`);
+        if (area.description) lines.push('', area.description);
+        lines.push('');
       });
     }
     objDir.file(`couche_${_safeName(layer.map_key || 'default')}.md`, lines.join('\n'));
@@ -516,6 +546,19 @@ function _buildMarkdownZip(model) {
           if (m.description) lines.push(m.description, '');
         });
       }
+      lines.push('## Aires', '');
+      if (!item.areas?.length) {
+        lines.push('- (aucune aire)', '');
+      } else {
+        item.areas.forEach((area, idx) => {
+          lines.push(`### ${idx + 1}. ${area.name || 'Sans nom'}`);
+          lines.push(`- Remplissage: ${area.fill_color || '—'} (${Math.round(Number(area.fill_opacity || 0) * 100)} %)`);
+          lines.push(`- Bordure: ${area.stroke_color || '—'}`);
+          lines.push(`- Sommets (coordonnées relatives à la carte): ${JSON.stringify(area.points || [])}`);
+          if (area.description) lines.push('', area.description);
+          lines.push('');
+        });
+      }
       cartesDir.file(file, lines.join('\n'));
       index.push(`- [${mapLabel}](cartes/${file})`);
     }
@@ -655,6 +698,18 @@ function _buildMarkdownSingleFile(model) {
           out.push(`- Position: x=${m.x}, y=${m.y}`);
           out.push(`- Couleur: ${m.color || '—'}`, '');
           if (m.description) out.push(m.description, '');
+        });
+      }
+      out.push('', '#### Aires', '');
+      if (!item.areas?.length) {
+        out.push('- (aucune aire)', '');
+      } else {
+        item.areas.forEach((area, idx) => {
+          out.push(`##### ${idx + 1}. ${area.name || 'Sans nom'}`);
+          out.push(`- Remplissage: ${area.fill_color || '—'} (${Math.round(Number(area.fill_opacity || 0) * 100)} %)`);
+          out.push(`- Bordure: ${area.stroke_color || '—'}`);
+          out.push(`- Sommets (coordonnées relatives à la carte): ${JSON.stringify(area.points || [])}`, '');
+          if (area.description) out.push(area.description, '');
         });
       }
     });
