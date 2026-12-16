@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="chronicles.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="documents.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="campaigns.css?v=2026.08.12.2" />
-<link rel="stylesheet" href="map.css?v=2026.08.12.2" />
+<link rel="stylesheet" href="map.css?v=2026.12.12.2" />
 <link rel="stylesheet" href="transfert.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="invites.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="universe-pause.css?v=2026.08.12.2" />
@@ -1426,6 +1426,15 @@
         <!-- Hint clavier -->
         <div class="map-hint" data-i18n="map_add_marker_hint"><kbd>Maj</kbd> + clic gauche pour ajouter un marqueur</div>
 
+        <button class="map-panel-btn map-area-draw-btn" id="map-area-draw-btn" type="button"
+          onclick="startMapAreaDrawing()" aria-pressed="false">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="14" height="14">
+            <path d="m2 3 5-1 6 3-1 7-6 2-4-4z"/><circle cx="2" cy="3" r=".8" fill="currentColor"/>
+            <circle cx="7" cy="2" r=".8" fill="currentColor"/><circle cx="13" cy="5" r=".8" fill="currentColor"/>
+          </svg>
+          <span data-i18n="map_area_draw_btn">Dessiner une aire</span>
+        </button>
+
       <button class="map-visibility-btn" id="map-visibility-btn" onclick="toggleMapLayerPublic()">
         <span class="pub-toggle-track"><span class="pub-toggle-dot"></span></span>
         <span id="map-visibility-label" data-i18n="map_public_private">Privé</span>
@@ -1442,12 +1451,12 @@
         </button>
         <div class="map-layers-panel" id="map-layers-panel">
           <div class="map-layers-panel-heading">
-            <strong data-i18n="map_layers_title">Couches de marqueurs</strong>
+            <strong data-i18n="map_layers_title">Couches de carte</strong>
             <button type="button" class="map-layer-icon-btn" onclick="toggleMapLayersPanel()"
               data-i18n="map_layers_close" data-i18n-attr="aria-label" aria-label="Fermer">×</button>
           </div>
           <p class="map-layers-hint" data-i18n="map_layers_hint">
-            Cochez les couches à afficher. « Utiliser » choisit celle qui recevra les prochains marqueurs.
+            Cochez les couches à afficher. « Utiliser » choisit celle qui recevra vos prochains repères.
           </p>
           <div id="map-layers-list" class="map-layers-list"></div>
           <form id="map-layer-create-form" class="map-layer-create-form" onsubmit="createMapLayerFromForm(event)">
@@ -1484,6 +1493,71 @@
         <div class="map-canvas" id="map-canvas"></div>
       </div>
      
+    </div>
+
+    <!-- Modale création / édition d'aire -->
+    <div id="map-area-modal">
+      <div id="map-area-modal-panel">
+        <div class="map-modal-header">
+          <div class="map-modal-title">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="15" height="15">
+              <path d="m2 3 5-1 6 3-1 7-6 2-4-4z"/>
+            </svg>
+            <span id="map-area-modal-title"></span>
+          </div>
+          <button class="map-modal-close" type="button" onclick="closeMapAreaModal()">✕</button>
+        </div>
+        <div class="map-modal-body">
+          <div class="map-modal-field">
+            <label for="map-area-name" data-i18n="map_area_field_name">Nom</label>
+            <input id="map-area-name" type="text" maxlength="80" autocomplete="off" oninput="_renderMapAreas()"
+              data-i18n="map_area_name_placeholder" data-i18n-attr="placeholder" placeholder="Ex. : Quartier du port">
+          </div>
+          <div class="map-modal-field">
+            <label for="map-area-description" data-i18n="map_area_field_description">Description</label>
+            <textarea id="map-area-description" maxlength="1000"
+              data-i18n="map_area_description_placeholder" data-i18n-attr="placeholder" placeholder="Notes sur cette aire…"></textarea>
+          </div>
+          <div class="map-area-style-row">
+            <div class="map-modal-field">
+              <label data-i18n="map_area_fill_color">Remplissage</label>
+              <div id="map-area-fill-swatches" class="map-color-swatches map-area-color-swatches"></div>
+            </div>
+            <div class="map-modal-field">
+              <label data-i18n="map_area_stroke_color">Bordure</label>
+              <div id="map-area-stroke-swatches" class="map-color-swatches map-area-color-swatches"></div>
+            </div>
+          </div>
+          <div class="map-modal-field map-area-opacity-field">
+            <label for="map-area-opacity"><span data-i18n="map_area_opacity">Opacité du remplissage</span>
+              <span id="map-area-opacity-value">25%</span></label>
+            <input id="map-area-opacity" type="range" min="0" max="100" value="25" oninput="updateMapAreaOpacityLabel()">
+          </div>
+          <div class="map-modal-field">
+            <label for="map-area-link-type" data-i18n="map_modal_field_link">Lien vers un objet</label>
+            <div class="map-modal-link-row">
+              <select id="map-area-link-type" onchange="_refreshMapAreaLinkOptions()">
+                <option value="" data-i18n="map_modal_link_none">Aucun</option>
+                <option value="char" data-i18n="map_modal_link_char">Personnage</option>
+                <option value="doc" data-i18n="map_modal_link_doc">Document</option>
+                <option value="map" data-i18n="map_modal_link_map">Carte</option>
+              </select>
+              <select id="map-area-link-id"></select>
+            </div>
+          </div>
+        </div>
+        <div class="map-modal-footer">
+          <button class="btn-cancel map-area-delete-btn" id="map-area-delete-btn" type="button" hidden
+            onclick="deleteMapArea(mapAreaModalCtx?.id)" data-i18n="map_area_delete">Supprimer</button>
+          <button class="btn-cancel" type="button" onclick="closeMapAreaModal()" data-i18n="btn_cancel">Annuler</button>
+          <button class="map-modal-save-btn" type="button" onclick="submitMapAreaModal()">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
+              <polyline points="2,8 6,12 14,4"/>
+            </svg>
+            <span data-i18n="btn_save">Enregistrer</span>
+          </button>
+        </div>
+      </div>
     </div>
      
     <!-- Modale ajout / édition marqueur -->
@@ -1725,7 +1799,7 @@
 </div>
 
 
-<script src="i18n.js?v=2026.08.12.2"></script>
+<script src="i18n.js?v=2026.12.12.2"></script>
 <script src="supabase-client.js?v=2026.08.12.2"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="game-system.js?v=2026.08.12.2"></script>
@@ -1740,9 +1814,9 @@
 <script src="invites.js?v=2026.08.12.2"></script>
 <script src="map-config.js?v=2026.08.12.2"></script>
 <script src="map-shapes.js?v=2026.08.12.2"></script>
-<script src="map.js?v=2026.08.12.2"></script>
+<script src="map.js?v=2026.12.12.3"></script>
 <script src="map-admin.js?v=2026.08.12.2"></script>
-<script src="export.js?v=2026.08.12.2"></script>
+<script src="export.js?v=2026.12.12.2"></script>
 <script src="universe-pause.js?v=2026.08.12.2"></script>
 <script src="legal.js?v=2026.08.12.2"></script>
 <script src="whatsnew.js?v=2026.08.12.2"></script>
