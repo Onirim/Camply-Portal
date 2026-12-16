@@ -14,6 +14,7 @@ let mapActiveLayerByMapKey = {}; // map_key → layerId | null
 let mapLoaded         = false;
 let mapAccessByKey    = {};
 let mapColorFilter = {};   // mapKey → Set des couleurs masquées
+let mapAreaVisibility = {}; // mapKey → false lorsque les aires sont masquées dans ce navigateur
 let mapAreaDrawing = null;  // { layerId, points, preview }
 let mapAreaDraftPoints = null; // polygone terminé, en attente de son formulaire
 let mapAreaDraftLayerId = null;
@@ -64,6 +65,7 @@ function resetMapState() {
   mapActiveLayerByMapKey = {};
   mapAccessByKey    = {};
   mapColorFilter    = {};
+  mapAreaVisibility = {};
   mapsConfig        = [];
   mapsConfigLoaded  = false;
   mapLoaded         = false;
@@ -258,6 +260,18 @@ function _isColorVisible(color) {
   return !_getHiddenColorsSet().has(color);
 }
 
+function _areMapAreasVisible(mapKey = currentMapKey) {
+  return mapAreaVisibility[mapKey] !== false;
+}
+
+function _hasMapAreasOnCurrentMap() {
+  const mapKey = _normalizeMapKey(currentMapKey);
+  if (Object.values(mapAreas || {}).some(area => _normalizeMapKey(area.map_key) === mapKey)) return true;
+  return Object.values(mapFollowedLayers || {}).some(({ layer, areas }) =>
+    _normalizeMapKey(layer?.map_key) === mapKey
+      && Object.values(areas || {}).some(area => _normalizeMapKey(area.map_key) === mapKey));
+}
+
 // Couleurs réellement affichables dans la légende : uniquement
 // celles qui ont un libellé non vide pour la carte courante.
 function _getLegendColors() {
@@ -269,14 +283,21 @@ function toggleMapColorFilter(color) {
   const hidden = _getHiddenColorsSet();
   if (hidden.has(color)) hidden.delete(color);
   else hidden.add(color);
-  _renderMapLegend();
   _renderAllMarkers();
 }
 
 function resetMapColorFilter() {
   _getHiddenColorsSet().clear();
-  _renderMapLegend();
+  delete mapAreaVisibility[currentMapKey];
   _renderAllMarkers();
+}
+
+function toggleMapAreaVisibility() {
+  const visible = !_areMapAreasVisible();
+  mapAreaVisibility[currentMapKey] = visible;
+  if (!visible && mapOpenPopup?.type === 'area') _closePopup();
+  _renderMapAreas();
+  _renderMapLegend();
 }
 
 function _renderMapLegend() {
@@ -289,18 +310,22 @@ function _renderMapLegend() {
   const icons  = _getCurrentColorIcons();
   const hidden = _getHiddenColorsSet();
   const colors = _getLegendColors();
+  const hasAreas = _hasMapAreasOnCurrentMap();
+  const areasVisible = _areMapAreasVisible();
+  const hasLegendItems = colors.length > 0 || hasAreas;
 
-  // Pas de couleur libellée pour cette carte → on cache le bouton
-  if (btn) btn.style.display = colors.length ? 'flex' : 'none';
+  if (btn) btn.style.display = hasLegendItems ? 'flex' : 'none';
 
-  if (!colors.length) {
+  if (!hasLegendItems) {
     panel.classList.remove('open');
     panel.innerHTML = '';
     if (btn) btn.classList.remove('active');
     return;
   }
 
-  const anyHidden = colors.some(c => hidden.has(c));
+  const anyHidden = colors.some(c => hidden.has(c)) || (hasAreas && !areasVisible);
+  const areaFill = _mapAreaColor(colors[0], '#4c8bf5');
+  const areaStroke = _mapAreaColor(colors[1], '#cfe2ff');
 
   panel.innerHTML = `
     <div class="map-legend-header">
@@ -319,6 +344,21 @@ function _renderMapLegend() {
             </svg>
           </span>
         </div>`).join('')}
+      ${hasAreas ? `
+        <div class="map-legend-item ${areasVisible ? '' : 'off'}" onclick="toggleMapAreaVisibility()">
+          <span class="map-legend-dot">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2 5 6 2 14 4 12 13 4 14Z" fill="${areaFill}" fill-opacity=".55"
+                stroke="${areaStroke}" stroke-width="1.5" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <span class="map-legend-label">${t('map_legend_areas')}</span>
+          <span class="map-legend-check">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" width="11" height="11">
+              <polyline points="2,8 6,12 14,4"/>
+            </svg>
+          </span>
+        </div>` : ''}
     </div>`;
 }
 
@@ -1397,7 +1437,7 @@ function _renderAllMarkers() {
   if (mapMoveMode) cancelMapMarkerPlacement();
   _mapViewport.querySelectorAll('.map-marker').forEach(el => el.remove());
   _renderMapAccessState();
-  if (!_canAccessMap()) { _renderMapAreas(); return; }
+  if (!_canAccessMap()) { _renderMapAreas(); _renderMapLegend(); return; }
 
   // Les couches partagées sont rendues dessous les couches personnelles.
   const canEditShared = isUniverseGM();
@@ -1416,6 +1456,7 @@ function _renderAllMarkers() {
   _updateMarkerCount();
   _renderPermanentLabels();
   _renderMapLayerPanel();
+  _renderMapLegend();
 }
 
 const MAP_AREA_SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1470,16 +1511,18 @@ function _renderMapAreas() {
   if (!_canAccessMap()) return;
 
   const areaEntries = [];
-  Object.values(mapFollowedLayers).forEach(({ layer, areas }) => {
-    if (_normalizeMapKey(layer.map_key) !== _normalizeMapKey(currentMapKey) || !_isLayerVisible(layer.id)) return;
-    Object.values(areas || {}).forEach(area => areaEntries.push({ area, layer }));
-  });
-  Object.values(mapAreas).forEach(area => {
-    const layer = mapOwnLayers[area.map_layer_id];
-    if (!_isLayerVisible(area.map_layer_id)) return;
-    areaEntries.push({ area, layer });
-  });
-  areaEntries.sort((a, b) => Number(a.layer?.sort_order || 0) - Number(b.layer?.sort_order || 0));
+  if (_areMapAreasVisible()) {
+    Object.values(mapFollowedLayers).forEach(({ layer, areas }) => {
+      if (_normalizeMapKey(layer.map_key) !== _normalizeMapKey(currentMapKey) || !_isLayerVisible(layer.id)) return;
+      Object.values(areas || {}).forEach(area => areaEntries.push({ area, layer }));
+    });
+    Object.values(mapAreas).forEach(area => {
+      const layer = mapOwnLayers[area.map_layer_id];
+      if (!_isLayerVisible(area.map_layer_id)) return;
+      areaEntries.push({ area, layer });
+    });
+    areaEntries.sort((a, b) => Number(a.layer?.sort_order || 0) - Number(b.layer?.sort_order || 0));
+  }
 
   for (const { area } of areaEntries) {
     if (_normalizeMapKey(area.map_key) !== _normalizeMapKey(currentMapKey) || !_validMapAreaPoints(area.points)) continue;
@@ -2296,15 +2339,16 @@ function _renderVisibilityToggle() {
 const MAP_LEGEND_I18N = {
   fr: {
     map_legend_btn:   'Légende',
-    map_legend_title: 'Filtrer par couleur',
+    map_legend_title: 'Filtres d’affichage',
     map_legend_reset: 'Tout afficher',
-    map_legend_btn:   'Légende',
+    map_legend_areas: 'Aires',
     map_labels_btn:   'Libellés',
   },
   en: {
     map_legend_btn:   'Legend',
-    map_legend_title: 'Filter by color',
+    map_legend_title: 'Display filters',
     map_legend_reset: 'Show all',
+    map_legend_areas: 'Areas',
     map_labels_btn:   'Labels',
   },
 };
