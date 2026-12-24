@@ -20,7 +20,7 @@ let filterFollowed   = false;
 let charSecrets = {}; 
 let currentSecretDraft = '';
 
-const APP_VERSION = '2026.12.24.1';
+const APP_VERSION = '2026.12.24.2';
 const USER_VISIT_TOUCH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const APP_VERSION_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 let userVisitTouchPromise = null;
@@ -463,7 +463,7 @@ async function loadUniversesFromDB() {
 
   const [{ data: universes, error }, { data: profile }] = await Promise.all([
     sb.from('universes')
-      .select('id, owner_id, name, description, illustration_url, illustration_position, theme_name, char_block_config, ai_api_base_url, ai_model, created_at, updated_at, last_visited_at, paused_at')
+      .select('id, owner_id, name, description, illustration_url, illustration_position, theme_name, char_block_config, created_at, updated_at, last_visited_at, paused_at')
       .order('updated_at', { ascending: false }),
     sb.from('profiles').select('max_universes').eq('id', currentUser.id).single(),
   ]);
@@ -879,7 +879,7 @@ async function loadUniverseData() {
 
 let universeConfigState = {
   name: '', description: '', illustration_url: '', illustration_position: 0,
-  theme_name: '', char_block_config: {}, ai_api_base_url: '', ai_model: '',
+  theme_name: '', char_block_config: {},
 };
 
 // ══════════════════════════════════════════════════════════════
@@ -953,13 +953,9 @@ function openUniverseConfigView() {
     illustration_position: currentUniverse.illustration_position || 0,
     theme_name: currentUniverse.theme_name || '',
     char_block_config: currentUniverse.char_block_config || {},
-    ai_api_base_url: currentUniverse.ai_api_base_url || '',
-    ai_model: currentUniverse.ai_model || '',
   };
   document.getElementById('config-f-name').value = universeConfigState.name;
   document.getElementById('config-f-description').value = universeConfigState.description;
-  document.getElementById('config-ai-api-url').value = universeConfigState.ai_api_base_url;
-  document.getElementById('config-ai-model').value = universeConfigState.ai_model;
   updateFieldCharCount('config-f-description');
   setConfigIllusPreview(universeConfigState.illustration_url, universeConfigState.illustration_position);
   populateConfigThemeSelect(universeConfigState.theme_name);
@@ -1328,11 +1324,9 @@ async function saveUniverseConfig() {
       illustration_position: universeConfigState.illustration_position || 0,
       theme_name: universeConfigState.theme_name || '',
       char_block_config: charBlockConfig,
-      ai_api_base_url: document.getElementById('config-ai-api-url').value.trim(),
-      ai_model: document.getElementById('config-ai-model').value.trim(),
     })
     .eq('id', currentUniverse.id)
-    .select('id, owner_id, name, description, illustration_url, illustration_position, theme_name, char_block_config, ai_api_base_url, ai_model, created_at, updated_at')
+    .select('id, owner_id, name, description, illustration_url, illustration_position, theme_name, char_block_config, created_at, updated_at')
     .single();
 
   if (error) {

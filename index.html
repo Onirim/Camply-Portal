@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="chronicles.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="documents.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="campaigns.css?v=2026.08.12.2" />
-<link rel="stylesheet" href="assistant.css?v=2026.12.24.1" />
+<link rel="stylesheet" href="assistant.css?v=2026.12.24.2" />
 <link rel="stylesheet" href="map.css?v=2026.12.12.2" />
 <link rel="stylesheet" href="transfert.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="invites.css?v=2026.08.12.2" />
@@ -30,7 +30,7 @@
 <link rel="stylesheet" href="legal.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="whatsnew.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="siteinfo.css?v=2026.08.12.2" />
-<link rel="stylesheet" href="admin-panel.css?v=2026.08.12.2" />
+<link rel="stylesheet" href="admin-panel.css?v=2026.12.24.2" />
 <link rel="stylesheet" href="universe-search.css?v=2026.08.12.2" />
 <link rel="stylesheet" id="theme-stylesheet" href="" disabled>
 <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
@@ -425,6 +425,26 @@
 
           <div class="admin-siteinfo-form-actions">
             <button class="btn-save" onclick="siteinfo.adminSave()" data-i18n="admin_siteinfo_save_btn">Enregistrer</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-card admin-card-wide">
+        <div class="admin-card-title" data-i18n="admin_ai_title">Assistant IA — Mistral</div>
+        <p class="admin-ai-hint" data-i18n="admin_ai_hint">
+          Cette configuration est partagée par les MJ et propriétaires. La clé est stockée chiffrée dans Supabase Vault et n'est jamais affichée après l'enregistrement.
+        </p>
+        <div class="admin-ai-form">
+          <label for="admin-ai-model" data-i18n="admin_ai_model_label">Modèle Mistral</label>
+          <input id="admin-ai-model" type="text" autocomplete="off" value="mistral-small-latest"
+            data-i18n="admin_ai_model_ph" data-i18n-attr="placeholder" placeholder="mistral-small-latest">
+          <label for="admin-ai-api-key" data-i18n="admin_ai_key_label">Clé API Mistral</label>
+          <input id="admin-ai-api-key" type="password" autocomplete="new-password" spellcheck="false"
+            data-i18n="admin_ai_key_ph" data-i18n-attr="placeholder" placeholder="Laisser vide pour conserver la clé actuelle">
+          <div id="admin-ai-status" class="admin-ai-status" aria-live="polite"></div>
+          <div class="admin-news-form-actions">
+            <button type="button" class="btn-danger-outline" onclick="adminPanel.clearAIKey()" data-i18n="admin_ai_clear_btn">Retirer la clé</button>
+            <button type="button" class="btn-save" onclick="adminPanel.saveAIConfig()" data-i18n="admin_ai_save_btn">Enregistrer</button>
           </div>
         </div>
       </div>
@@ -1351,25 +1371,6 @@
     
 
           <div class="config-block">
-            <div class="form-section-title" data-i18n="config_ai_title">Assistant IA</div>
-            <p class="config-block-hint" data-i18n="config_ai_hint">
-              Configurez une API de chat compatible OpenAI. Cette URL et le modèle sont partagés dans l'univers; chaque MJ saisit sa propre clé dans l'onglet Assistant.
-            </p>
-            <div class="field">
-              <label for="config-ai-api-url" data-i18n="config_ai_url_label">URL de base de l'API</label>
-              <input id="config-ai-api-url" type="url" autocomplete="url"
-                data-i18n="config_ai_url_ph" data-i18n-attr="placeholder"
-                placeholder="https://generativelanguage.googleapis.com/v1beta/openai/">
-            </div>
-            <div class="field" style="margin-bottom:0">
-              <label for="config-ai-model" data-i18n="config_ai_model_label">Identifiant du modèle</label>
-              <input id="config-ai-model" type="text" autocomplete="off"
-                data-i18n="config_ai_model_ph" data-i18n-attr="placeholder"
-                placeholder="Identifiant exact fourni par l'API">
-            </div>
-          </div>
-
-          <div class="config-block">
             <div class="form-section-title" data-i18n="config_section_maps">Cartes</div>
             <p class="config-block-hint" data-i18n="config_maps_hint">
               Ajoutez et gérez les cartes disponibles dans l'onglet Carte de cet univers.
@@ -1764,17 +1765,13 @@
         <aside class="assistant-side">
           <div class="assistant-side-title" data-i18n="assistant_api_title">Connexion API</div>
           <div id="assistant-config-status" class="assistant-config-status"></div>
-          <label class="assistant-key-label" for="assistant-api-key">
-            <span data-i18n="assistant_key_label">Votre clé API</span>
-            <input id="assistant-api-key" type="password" autocomplete="off" spellcheck="false"
-              oninput="assistant.setApiKey(this.value)">
-          </label>
-          <div class="assistant-side-actions">
-            <button type="button" class="assistant-key-clear" onclick="assistant.clearApiKey()"
-              data-i18n="assistant_key_clear">Effacer la clé de cette session</button>
+          <div class="assistant-quota">
+            <div class="assistant-quota-label" data-i18n="assistant_quota_label">Quota</div>
+            <strong data-i18n="assistant_quota_unlimited">Sans limite pour le moment</strong>
+            <p data-i18n="assistant_quota_hint">Le suivi des quotas sera ajouté ici.</p>
           </div>
           <p class="assistant-privacy-note" data-i18n="assistant_privacy_note">
-            La clé n'est pas enregistrée par Camply. Les extraits envoyés au modèle partent vers l'URL configurée pour cet univers.
+            Le service IA est configuré par l'administration. Les extraits de contexte nécessaires à la réponse sont transmis à Mistral.
           </p>
         </aside>
       </div>
@@ -1869,7 +1866,7 @@
 </div>
 
 
-<script src="i18n.js?v=2026.12.24.1"></script>
+<script src="i18n.js?v=2026.12.24.2"></script>
 <script src="supabase-client.js?v=2026.08.12.2"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="game-system.js?v=2026.08.12.2"></script>
@@ -1891,10 +1888,10 @@
 <script src="legal.js?v=2026.08.12.2"></script>
 <script src="whatsnew.js?v=2026.08.12.2"></script>
 <script src="siteinfo.js?v=2026.08.12.2"></script>
-<script src="admin-panel.js?v=2026.08.12.2"></script>
+<script src="admin-panel.js?v=2026.12.24.2"></script>
 <script src="universe-search.js?v=2026.08.12.2"></script>
-<script src="assistant.js?v=2026.12.24.1"></script>
-<script src="scripts.js?v=2026.12.24.1"></script>
+<script src="assistant.js?v=2026.12.24.2"></script>
+<script src="scripts.js?v=2026.12.24.2"></script>
   <div id="transfer-modal">
   <div id="transfer-modal-panel"></div>
 </div>

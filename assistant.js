@@ -4,13 +4,14 @@
 
 const assistant = (() => {
   const state = {
-    apiKey: '',
     conversation: [],
     scope: 'universe',
     universeId: null,
     sending: false,
     generation: 0,
     controller: null,
+    configured: false,
+    model: '',
   };
 
   const STOP_WORDS = new Set((
@@ -302,22 +303,6 @@ const assistant = (() => {
     updateControls();
   }
 
-  function apiEndpoint(baseUrl) {
-    let url;
-    try {
-      url = new URL(String(baseUrl || '').trim());
-    } catch {
-      throw new Error(t('assistant_invalid_url'));
-    }
-    if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') {
-      throw new Error(t('assistant_https_required'));
-    }
-    url.hash = '';
-    url.pathname = url.pathname.replace(/\/+$/, '');
-    if (!url.pathname.endsWith('/chat/completions')) url.pathname += '/chat/completions';
-    return url.toString();
-  }
-
   function responseText(data) {
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content === 'string') return content.trim();
@@ -340,26 +325,12 @@ const assistant = (() => {
 
     const input = document.getElementById('assistant-question');
     const question = (input?.value || '').trim();
-    const apiKeyInput = document.getElementById('assistant-api-key');
     if (!question) return;
     if (question.length > 3000) {
       setStatus(t('assistant_question_too_long'), true);
       return;
     }
 
-    const baseUrl = String(currentUniverse?.ai_api_base_url || '').trim();
-    const model = String(currentUniverse?.ai_model || '').trim();
-    const apiKey = String(apiKeyInput ? apiKeyInput.value : state.apiKey).trim();
-    if (!baseUrl || !model) {
-      setStatus(t('assistant_config_missing'), true);
-      return;
-    }
-    if (!apiKey) {
-      setStatus(t('assistant_key_required'), true);
-      apiKeyInput?.focus();
-      return;
-    }
-    state.apiKey = apiKey;
     const requestGeneration = ++state.generation;
     state.sending = true;
     state.conversation.push({ role: 'user', content: question });
@@ -400,32 +371,28 @@ const assistant = (() => {
       const controller = new AbortController();
       state.controller = controller;
       const timeout = setTimeout(() => controller.abort(), 60000);
-      let response;
+      let result;
       try {
-        response = await fetch(apiEndpoint(baseUrl), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + apiKey,
-          },
-          body: JSON.stringify({
-            model,
+        result = await sb.functions.invoke('camply-assistant-proxy', {
+          body: {
+            universe_id: currentUniverse?.id,
             messages: [{ role: 'system', content: systemPrompt }, ...history],
-            temperature: 0.6,
-            max_tokens: 700,
-            stream: false,
-          }),
+          },
           signal: controller.signal,
         });
       } finally {
         clearTimeout(timeout);
       }
 
-      let data = null;
-      try { data = await response.json(); } catch { data = null; }
+      if (result?.error) {
+        const status = result.error.context?.status;
+        if (status === 404) throw new Error(t('assistant_proxy_missing'));
+        throw new Error(t('assistant_proxy_unavailable'));
+      }
       if (requestGeneration !== state.generation) return;
-      if (!response.ok) throw new Error(providerError(data, response.status));
-      const answer = responseText(data);
+      const envelope = result?.data || {};
+      if (!envelope.ok) throw new Error(providerError(envelope.data, Number(envelope.status) || 502));
+      const answer = responseText(envelope.data);
       if (!answer) throw new Error(t('assistant_empty_response'));
       state.conversation.push({
         role: 'assistant',
@@ -450,6 +417,27 @@ const assistant = (() => {
     }
   }
 
+  async function refreshConfigStatus(universeId) {
+    const configStatus = document.getElementById('assistant-config-status');
+    if (!configStatus) return;
+    configStatus.textContent = t('assistant_config_loading');
+    configStatus.classList.remove('error');
+    const { data, error } = await sb.rpc('get_ai_assistant_status', { p_universe_id: universeId });
+    if (currentUniverse?.id !== universeId || !document.getElementById('view-assistant')?.classList.contains('active')) return;
+    if (error || !data) {
+      state.configured = false;
+      configStatus.textContent = t('assistant_config_error');
+      configStatus.classList.add('error');
+      return;
+    }
+    state.configured = !!data.configured;
+    state.model = String(data.model || '');
+    configStatus.textContent = state.configured
+      ? t('assistant_config_ready') + ' ' + state.model
+      : t('assistant_config_missing');
+    configStatus.classList.toggle('error', !state.configured);
+  }
+
   function open() {
     if (!isUniverseGM()) {
       showView('list');
@@ -460,20 +448,11 @@ const assistant = (() => {
       state.universeId = currentUniverse?.id || null;
       state.conversation = [];
       state.scope = 'universe';
-      state.apiKey = '';
     }
     populateScopeSelect();
-    const keyInput = document.getElementById('assistant-api-key');
-    if (keyInput) keyInput.value = state.apiKey;
-    const configStatus = document.getElementById('assistant-config-status');
-    if (configStatus) {
-      configStatus.textContent = currentUniverse?.ai_api_base_url && currentUniverse?.ai_model
-        ? t('assistant_config_ready') + ' ' + currentUniverse.ai_model
-        : t('assistant_config_missing');
-      configStatus.classList.toggle('error', !(currentUniverse?.ai_api_base_url && currentUniverse?.ai_model));
-    }
     renderConversation();
     setStatus('');
+    if (currentUniverse?.id) refreshConfigStatus(currentUniverse.id);
   }
 
   function changeScope(value) {
@@ -491,17 +470,6 @@ const assistant = (() => {
     renderConversation();
   }
 
-  function clearApiKey() {
-    state.apiKey = '';
-    const input = document.getElementById('assistant-api-key');
-    if (input) input.value = '';
-    setStatus(t('assistant_key_cleared'));
-  }
-
-  function setApiKey(value) {
-    state.apiKey = String(value || '');
-  }
-
   function handleComposerKeydown(event) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -511,10 +479,11 @@ const assistant = (() => {
 
   function resetForSignOut() {
     invalidatePendingRequest();
-    state.apiKey = '';
     state.conversation = [];
     state.scope = 'universe';
     state.universeId = null;
+    state.configured = false;
+    state.model = '';
   }
 
   return {
@@ -522,8 +491,6 @@ const assistant = (() => {
     send,
     changeScope,
     clearConversation,
-    clearApiKey,
-    setApiKey,
     handleComposerKeydown,
     resetForSignOut,
   };

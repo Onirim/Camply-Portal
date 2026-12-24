@@ -81,6 +81,20 @@ Object.assign(TRANSLATIONS.fr, {
   admin_news_missing_fields: 'Titre et contenu obligatoires.',
   toast_admin_news_saved:    'Nouveauté enregistrée.',
   toast_admin_news_deleted:  'Nouveauté supprimée.',
+  admin_ai_title:            'Assistant IA — Mistral',
+  admin_ai_hint:             'La configuration est partagée par les MJ et propriétaires. La clé est stockée chiffrée dans Supabase Vault et n’est jamais renvoyée au navigateur après son enregistrement.',
+  admin_ai_model_label:      'Modèle Mistral',
+  admin_ai_model_ph:         'mistral-small-latest',
+  admin_ai_key_label:        'Clé API Mistral',
+  admin_ai_key_ph:           'Laisser vide pour conserver la clé actuelle',
+  admin_ai_save_btn:         'Enregistrer',
+  admin_ai_clear_btn:        'Retirer la clé',
+  admin_ai_configured:       'API Mistral configurée — modèle : ${model}',
+  admin_ai_missing:          'Clé API Mistral non configurée.',
+  admin_ai_missing_model:    'Saisissez un identifiant de modèle.',
+  admin_ai_saved:            'Configuration Mistral enregistrée.',
+  admin_ai_cleared:          'Clé Mistral retirée.',
+  admin_ai_confirm_clear:    'Retirer la clé Mistral ? Les assistants ne pourront plus répondre.',
 });
 
 Object.assign(TRANSLATIONS.en, {
@@ -153,6 +167,20 @@ Object.assign(TRANSLATIONS.en, {
   admin_news_missing_fields: 'Title and content are required.',
   toast_admin_news_saved:    'News item saved.',
   toast_admin_news_deleted:  'News item deleted.',
+  admin_ai_title:            'AI assistant — Mistral',
+  admin_ai_hint:             'This configuration is shared by GMs and universe owners. The key is encrypted in Supabase Vault and is never returned to the browser after saving.',
+  admin_ai_model_label:      'Mistral model',
+  admin_ai_model_ph:         'mistral-small-latest',
+  admin_ai_key_label:        'Mistral API key',
+  admin_ai_key_ph:           'Leave blank to keep the current key',
+  admin_ai_save_btn:         'Save',
+  admin_ai_clear_btn:        'Remove key',
+  admin_ai_configured:       'Mistral API configured — model: ${model}',
+  admin_ai_missing:          'Mistral API key is not configured.',
+  admin_ai_missing_model:    'Enter a model ID.',
+  admin_ai_saved:            'Mistral configuration saved.',
+  admin_ai_cleared:          'Mistral key removed.',
+  admin_ai_confirm_clear:    'Remove the Mistral key? Assistants will no longer respond.',
 });
 
 const adminPanel = {
@@ -170,6 +198,7 @@ const adminPanel = {
   _universesTotalPages: 1,
   _news: [],
   _newsEditingId: null,
+  _aiConfig: null,
 
   formatBytes(bytes) {
     if (!bytes) return '0 MB';
@@ -241,11 +270,12 @@ const adminPanel = {
     const pauseRes = await sb.rpc('admin_pause_stale_universes');
     if (pauseRes.error) console.error('admin_pause_stale_universes:', pauseRes.error);
 
-    const [statsRes, usersRes, universesRes, newsRes] = await Promise.all([
+    const [statsRes, usersRes, universesRes, newsRes, aiConfigRes] = await Promise.all([
       sb.rpc('admin_get_stats'),
       sb.rpc('admin_list_users'),
       sb.rpc('admin_list_universes'),
       sb.rpc('admin_list_news'),
+      sb.rpc('admin_get_mistral_ai_config'),
     ]);
 
     if (statsRes.error) {
@@ -264,6 +294,14 @@ const adminPanel = {
 
     if (newsRes.error) console.error('admin_list_news:', newsRes.error);
     else { this._news = newsRes.data || []; this._renderNews(); }
+
+    if (aiConfigRes.error) {
+      console.error('admin_get_mistral_ai_config:', aiConfigRes.error);
+      this._renderAIConfig(null);
+    } else {
+      this._aiConfig = aiConfigRes.data || null;
+      this._renderAIConfig(this._aiConfig);
+    }
 
     await siteinfo.adminLoad();
 
@@ -610,6 +648,46 @@ const adminPanel = {
           <button class="btn-danger-outline admin-row-btn" onclick="adminPanel.deleteNews('${n.id}')" data-i18n="admin_news_delete_btn">Supprimer</button>
         </div>
       </div>`).join('') : `<div class="admin-empty-row" data-i18n="admin_news_empty">Aucune nouveauté publiée.</div>`;
+  },
+
+  _renderAIConfig(config) {
+    const modelInput = document.getElementById('admin-ai-model');
+    const keyInput = document.getElementById('admin-ai-api-key');
+    const status = document.getElementById('admin-ai-status');
+    if (modelInput) modelInput.value = config?.model || 'mistral-small-latest';
+    if (keyInput) keyInput.value = '';
+    if (status) {
+      status.textContent = config?.configured
+        ? ti('admin_ai_configured', { model: config.model || 'mistral-small-latest' })
+        : t('admin_ai_missing');
+      status.classList.toggle('error', !config?.configured);
+    }
+  },
+
+  async saveAIConfig(clearKey = false) {
+    const model = document.getElementById('admin-ai-model')?.value.trim() || '';
+    const apiKey = document.getElementById('admin-ai-api-key')?.value.trim() || '';
+    if (!model) { showToast(t('admin_ai_missing_model')); return; }
+    if (clearKey && !confirm(t('admin_ai_confirm_clear'))) return;
+
+    const status = document.getElementById('admin-ai-status');
+    if (status) { status.textContent = t('loading'); status.classList.remove('error'); }
+    const { data, error } = await sb.rpc('admin_save_mistral_ai_config', {
+      p_model: model,
+      p_api_key: apiKey || null,
+      p_clear_api_key: !!clearKey,
+    });
+    if (error) {
+      if (status) { status.textContent = error.message || t('admin_load_error'); status.classList.add('error'); }
+      return;
+    }
+    this._aiConfig = data || null;
+    this._renderAIConfig(this._aiConfig);
+    showToast(t(clearKey ? 'admin_ai_cleared' : 'admin_ai_saved'));
+  },
+
+  clearAIKey() {
+    return this.saveAIConfig(true);
   },
 
   editNews(id) {
