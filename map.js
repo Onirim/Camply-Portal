@@ -1511,6 +1511,7 @@ function _renderMapAreas() {
   if (!_canAccessMap()) return;
 
   const areaEntries = [];
+  const areaLabels = [];
   if (_areMapAreasVisible()) {
     Object.values(mapFollowedLayers).forEach(({ layer, areas }) => {
       if (_normalizeMapKey(layer.map_key) !== _normalizeMapKey(currentMapKey) || !_isLayerVisible(layer.id)) return;
@@ -1560,7 +1561,7 @@ function _renderMapAreas() {
       label.setAttribute('y', String(center.y / area.points.length * cfg.imageHeight));
       label.setAttribute('class', 'map-area-label');
       label.textContent = areaName;
-      svg.appendChild(label);
+      areaLabels.push(label);
     }
   }
 
@@ -1595,6 +1596,10 @@ function _renderMapAreas() {
     }
     svg.appendChild(path);
   }
+
+  // Les libellés sont ajoutés après toutes les formes pour qu'une aire
+  // dessinée plus tard ne puisse pas recouvrir le nom d'une aire précédente.
+  areaLabels.forEach(label => svg.appendChild(label));
 }
 
 function _clampMapAreaPoint(pos) {
