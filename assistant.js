@@ -64,17 +64,17 @@ const assistant = (() => {
 
     let start = 0;
     while (start < full.length) {
-      let end = Math.min(start + 1350, full.length);
+      let end = Math.min(start + 1000, full.length);
       if (end < full.length) {
         const paragraphEnd = full.lastIndexOf('\n\n', end);
         const wordEnd = full.lastIndexOf(' ', end);
-        if (paragraphEnd > start + 650) end = paragraphEnd;
-        else if (wordEnd > start + 650) end = wordEnd;
+        if (paragraphEnd > start + 500) end = paragraphEnd;
+        else if (wordEnd > start + 500) end = wordEnd;
       }
       const content = full.slice(start, end).trim();
       if (content) chunks.push({ title, kind, content, normalized: normalize(content) });
       if (end >= full.length) break;
-      start = Math.max(start + 1, end - 140);
+      start = Math.max(start + 1, end - 100);
     }
   }
 
@@ -153,13 +153,39 @@ const assistant = (() => {
   }
 
   function retrieve(chunks, question, recentQuestions) {
+    const maxChunks = 7;
+    function selectBalanced(rows) {
+      const selected = [];
+      const selectedIndexes = new Set();
+      const selectedKinds = new Set();
+
+      // Start with the strongest matching excerpt from each source type.
+      for (const row of rows) {
+        const kind = row.chunk.kind || 'other';
+        if (selectedKinds.has(kind)) continue;
+        selected.push(row);
+        selectedIndexes.add(row.index);
+        selectedKinds.add(kind);
+        if (selected.length >= maxChunks) break;
+      }
+
+      // Use any remaining slots for the next strongest matching excerpts.
+      for (const row of rows) {
+        if (selected.length >= maxChunks) break;
+        if (selectedIndexes.has(row.index)) continue;
+        selected.push(row);
+        selectedIndexes.add(row.index);
+      }
+      return selected.map(row => row.chunk);
+    }
+
     const queryText = [recentQuestions.join(' '), question].filter(Boolean).join(' ');
     const query = normalize(queryText);
     const terms = [...new Set(query.split(' ').filter(term => term.length > 2 && !STOP_WORDS.has(term)))];
     if (!chunks.length) return { context: '', sources: [] };
 
     if (!terms.length) {
-      const fallback = chunks.slice(0, 5);
+      const fallback = selectBalanced(chunks.map((chunk, index) => ({ chunk, index })));
       return formatContext(fallback);
     }
 
@@ -193,9 +219,9 @@ const assistant = (() => {
     }).filter(row => row.score > 0)
       .sort((a, b) => b.score - a.score || a.index - b.index);
 
-    const selected = ranked.length
-      ? ranked.slice(0, 7).map(row => row.chunk)
-      : chunks.slice(0, 5);
+    const selected = selectBalanced(ranked.length
+      ? ranked
+      : chunks.map((chunk, index) => ({ chunk, index })));
     return formatContext(selected);
   }
 
