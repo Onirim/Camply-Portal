@@ -30,7 +30,7 @@
 <link rel="stylesheet" href="legal.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="whatsnew.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="siteinfo.css?v=2026.08.12.2" />
-<link rel="stylesheet" href="admin-panel.css?v=2026.12.24.2" />
+<link rel="stylesheet" href="admin-panel.css?v=2026.12.24.5" />
 <link rel="stylesheet" href="universe-search.css?v=2026.08.12.2" />
 <link rel="stylesheet" id="theme-stylesheet" href="" disabled>
 <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
@@ -289,7 +289,8 @@
       <div class="spinner"></div>
     </div>
 
-    <div id="admin-content" class="admin-grid" style="display:none">
+    <div id="admin-content" class="admin-content" style="display:none">
+      <section class="admin-kpi-grid" aria-label="Indicateurs globaux">
 
       <div class="admin-card">
         <div class="admin-card-title" data-i18n="admin_card_objects">Objets des utilisateurs</div>
@@ -323,13 +324,17 @@
         <div class="admin-progress"><div class="admin-progress-bar" id="admin-database-bar"></div></div>
       </div>
 
-      <div class="admin-card admin-card-wide">
-        <div class="admin-card-title" data-i18n="admin_card_orphans">Images orphelines</div>
-        <div class="admin-card-value" id="admin-orphans-value">—</div>
-        <button class="btn-danger-outline" id="admin-purge-btn" onclick="adminPanel.purgeOrphans()" data-i18n="admin_purge_btn">Purger les fichiers orphelins</button>
-        <div class="admin-purge-result" id="admin-purge-result"></div>
+      </section>
+
+      <div class="admin-tabs" role="tablist" aria-label="Sections d'administration" onkeydown="adminPanel.handleTabKeydown(event)">
+        <button type="button" class="admin-tab" id="admin-tab-button-users" role="tab" aria-controls="admin-tab-users" aria-selected="true" onclick="adminPanel.selectTab('users')" data-i18n="admin_tab_users">Utilisateurs</button>
+        <button type="button" class="admin-tab" id="admin-tab-button-universes" role="tab" aria-controls="admin-tab-universes" aria-selected="false" tabindex="-1" onclick="adminPanel.selectTab('universes')" data-i18n="admin_tab_universes">Univers</button>
+        <button type="button" class="admin-tab" id="admin-tab-button-content" role="tab" aria-controls="admin-tab-content" aria-selected="false" tabindex="-1" onclick="adminPanel.selectTab('content')" data-i18n="admin_tab_content">Contenu du site</button>
+        <button type="button" class="admin-tab" id="admin-tab-button-ai" role="tab" aria-controls="admin-tab-ai" aria-selected="false" tabindex="-1" onclick="adminPanel.selectTab('ai')" data-i18n="admin_tab_ai">Assistant IA</button>
+        <button type="button" class="admin-tab" id="admin-tab-button-maintenance" role="tab" aria-controls="admin-tab-maintenance" aria-selected="false" tabindex="-1" onclick="adminPanel.selectTab('maintenance')" data-i18n="admin_tab_maintenance">Maintenance</button>
       </div>
 
+      <section class="admin-tab-panel active" id="admin-tab-users" role="tabpanel" aria-labelledby="admin-tab-button-users">
       <div class="admin-card admin-card-wide">
         <div class="admin-card-title" data-i18n="admin_card_users">Utilisateurs</div>
         <div class="admin-table-toolbar">
@@ -356,7 +361,9 @@
         </div>
         <div class="admin-pagination" id="admin-users-pagination"></div>
       </div>
+      </section>
 
+      <section class="admin-tab-panel" id="admin-tab-universes" role="tabpanel" aria-labelledby="admin-tab-button-universes" hidden>
       <div class="admin-card admin-card-wide">
         <div class="admin-card-title" data-i18n="admin_card_universes_list">Univers</div>
         <div class="admin-table-toolbar">
@@ -382,7 +389,9 @@
         </div>
         <div class="admin-pagination" id="admin-universes-pagination"></div>
       </div>
+      </section>
 
+      <section class="admin-tab-panel" id="admin-tab-content" role="tabpanel" aria-labelledby="admin-tab-button-content" hidden>
       <div class="admin-card admin-card-wide">
         <div class="admin-card-title" data-i18n="admin_card_news">Nouveautés</div>
 
@@ -429,6 +438,9 @@
         </div>
       </div>
 
+      </section>
+
+      <section class="admin-tab-panel" id="admin-tab-ai" role="tabpanel" aria-labelledby="admin-tab-button-ai" hidden>
       <div class="admin-card admin-card-wide">
         <div class="admin-card-title" data-i18n="admin_ai_title">Assistant IA — Mistral</div>
         <p class="admin-ai-hint" data-i18n="admin_ai_hint">
@@ -448,6 +460,28 @@
           </div>
         </div>
       </div>
+      <div class="admin-card admin-card-wide">
+        <div class="admin-card-title" data-i18n="admin_ai_prompt_title">Consignes système</div>
+        <p class="admin-ai-hint" data-i18n="admin_ai_prompt_hint">Ces consignes sont envoyées à Mistral pour chaque réponse. Enregistrez-les, puis testez-les dans une conversation de l’assistant.</p>
+        <div class="admin-ai-form">
+          <label for="admin-ai-system-prompt" data-i18n="admin_ai_prompt_label">Consignes de l’assistant</label>
+          <textarea id="admin-ai-system-prompt" rows="14" maxlength="12000" spellcheck="false" data-i18n="admin_ai_prompt_ph" data-i18n-attr="placeholder"></textarea>
+          <div id="admin-ai-prompt-status" class="admin-ai-status" aria-live="polite"></div>
+          <div class="admin-news-form-actions">
+            <button type="button" class="btn-save" onclick="adminPanel.saveAISystemPrompt()" data-i18n="admin_ai_prompt_save_btn">Enregistrer les consignes</button>
+          </div>
+        </div>
+      </div>
+      </section>
+
+      <section class="admin-tab-panel" id="admin-tab-maintenance" role="tabpanel" aria-labelledby="admin-tab-button-maintenance" hidden>
+      <div class="admin-card admin-card-wide">
+        <div class="admin-card-title" data-i18n="admin_card_orphans">Images orphelines</div>
+        <div class="admin-card-value" id="admin-orphans-value">—</div>
+        <button class="btn-danger-outline" id="admin-purge-btn" onclick="adminPanel.purgeOrphans()" data-i18n="admin_purge_btn">Purger les fichiers orphelins</button>
+        <div class="admin-purge-result" id="admin-purge-result"></div>
+      </div>
+      </section>
 
     </div>
   </div>
@@ -1888,7 +1922,7 @@
 <script src="legal.js?v=2026.08.12.2"></script>
 <script src="whatsnew.js?v=2026.08.12.2"></script>
 <script src="siteinfo.js?v=2026.08.12.2"></script>
-<script src="admin-panel.js?v=2026.12.24.2"></script>
+<script src="admin-panel.js?v=2026.12.24.5"></script>
 <script src="universe-search.js?v=2026.08.12.2"></script>
 <script src="assistant.js?v=2026.12.24.4"></script>
 <script src="scripts.js?v=2026.12.24.2"></script>

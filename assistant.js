@@ -424,9 +424,7 @@ const assistant = (() => {
         .map(item => item.content);
       const retrieved = retrieve(corpus, question, recentQuestions);
       const contextText = retrieved.context || t('assistant_no_context');
-      const systemPrompt = [
-        t('assistant_system_prompt'),
-        '',
+      const contextPrompt = [
         t('assistant_context_label'),
         contextText,
       ].join('\n');
@@ -444,7 +442,7 @@ const assistant = (() => {
         result = await sb.functions.invoke('camply-assistant-proxy', {
           body: {
             universe_id: currentUniverse?.id,
-            messages: [{ role: 'system', content: systemPrompt }, ...history],
+            messages: [{ role: 'system', content: contextPrompt }, ...history],
           },
           signal: controller.signal,
         });

@@ -70,7 +70,7 @@ Vanilla HTML/CSS/JS + [Supabase](https://supabase.com/) (Postgres, Auth, Storage
 
    Run `sql/00_fresh_install.sql` in the Supabase SQL Editor, configure Discord auth in Authentication > Providers, and add your GitHub Pages URL in Authentication > URL Configuration.
 
-   For an existing Supabase project, run `sql/59_mistral_ai_admin_config.sql`. Deploy the Mistral relay with the [Supabase CLI](https://supabase.com/docs/guides/functions/deploy): `supabase functions deploy camply-assistant-proxy --project-ref YOUR_PROJECT_REF`. Then enter the model and API key in the Camply admin panel. The key is encrypted in Supabase Vault and only the server-side relay can read it.
+   For an existing Supabase project, run `sql/59_mistral_ai_admin_config.sql` and then `sql/60_ai_system_prompt_admin.sql`. Deploy the Mistral relay with the [Supabase CLI](https://supabase.com/docs/guides/functions/deploy): `supabase functions deploy camply-assistant-proxy --project-ref YOUR_PROJECT_REF`. Then enter the model, API key, and editable system prompt in the Camply admin panel. The key is encrypted in Supabase Vault and only the server-side relay can read it.
 
 4. **Fill in `supabase-client.js`**
 
