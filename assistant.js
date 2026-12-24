@@ -237,7 +237,7 @@ const assistant = (() => {
     state.scope = select.value;
   }
 
-  function renderConversation() {
+  function renderConversation(focusLatestAssistant = false) {
     const container = document.getElementById('assistant-messages');
     if (!container) return;
     container.replaceChildren();
@@ -286,7 +286,16 @@ const assistant = (() => {
       container.appendChild(row);
     });
 
-    container.scrollTop = container.scrollHeight;
+    if (focusLatestAssistant && container.lastElementChild?.classList.contains('assistant-message-assistant')) {
+      const latest = container.lastElementChild;
+      const containerRect = container.getBoundingClientRect();
+      const latestRect = latest.getBoundingClientRect();
+      const paddingTop = Number.parseFloat(getComputedStyle(container).paddingTop) || 0;
+      const contentTop = containerRect.top + container.clientTop + paddingTop;
+      container.scrollTop += latestRect.top - contentTop;
+    } else {
+      container.scrollTop = container.scrollHeight;
+    }
   }
 
   function renderAssistantMarkdown(markdown) {
@@ -472,7 +481,7 @@ const assistant = (() => {
       state.controller = null;
       state.sending = false;
       updateControls();
-      renderConversation();
+      renderConversation(true);
       input?.focus();
     }
   }

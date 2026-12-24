@@ -107,9 +107,9 @@ Deno.serve(async (request: Request) => {
         model,
         messages,
         temperature: 0.6,
-        // 700 tokens tronquait les réponses structurées; le plafond augmente
+        // 700 puis 1 600 tokens tronquaient les réponses structurées; le plafond augmente
         // la marge tout en laissant Mistral s'arrêter naturellement avant.
-        max_tokens: 1600,
+        max_tokens: 4096,
         stream: false,
       }),
       signal: AbortSignal.timeout(60000),
