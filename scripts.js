@@ -20,7 +20,7 @@ let filterFollowed   = false;
 let charSecrets = {}; 
 let currentSecretDraft = '';
 
-const APP_VERSION = '2026.08.12.2';
+const APP_VERSION = '2026.12.24.1';
 const USER_VISIT_TOUCH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const APP_VERSION_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 let userVisitTouchPromise = null;
@@ -463,7 +463,7 @@ async function loadUniversesFromDB() {
 
   const [{ data: universes, error }, { data: profile }] = await Promise.all([
     sb.from('universes')
-      .select('id, owner_id, name, description, illustration_url, illustration_position, theme_name, char_block_config, created_at, updated_at, last_visited_at, paused_at')
+      .select('id, owner_id, name, description, illustration_url, illustration_position, theme_name, char_block_config, ai_api_base_url, ai_model, created_at, updated_at, last_visited_at, paused_at')
       .order('updated_at', { ascending: false }),
     sb.from('profiles').select('max_universes').eq('id', currentUser.id).single(),
   ]);
@@ -877,7 +877,10 @@ async function loadUniverseData() {
 // CONFIGURATION DE L'UNIVERS COURANT (propriétaire uniquement)
 // ══════════════════════════════════════════════════════════════
 
-let universeConfigState = { name: '', description: '', illustration_url: '', illustration_position: 0, theme_name: '', char_block_config: {} };
+let universeConfigState = {
+  name: '', description: '', illustration_url: '', illustration_position: 0,
+  theme_name: '', char_block_config: {}, ai_api_base_url: '', ai_model: '',
+};
 
 // ══════════════════════════════════════════════════════════════
 // THÈME DE L'UNIVERS
@@ -934,6 +937,8 @@ function canConfigureUniverse() {
 function updateConfigNavVisibility() {
   const btn = document.getElementById('nav-config');
   if (btn) btn.style.display = canConfigureUniverse() ? '' : 'none';
+  const assistantBtn = document.getElementById('nav-assistant');
+  if (assistantBtn) assistantBtn.style.display = isUniverseGM() ? '' : 'none';
 }
 
 let universeConfigStaging = null;
@@ -948,9 +953,13 @@ function openUniverseConfigView() {
     illustration_position: currentUniverse.illustration_position || 0,
     theme_name: currentUniverse.theme_name || '',
     char_block_config: currentUniverse.char_block_config || {},
+    ai_api_base_url: currentUniverse.ai_api_base_url || '',
+    ai_model: currentUniverse.ai_model || '',
   };
   document.getElementById('config-f-name').value = universeConfigState.name;
   document.getElementById('config-f-description').value = universeConfigState.description;
+  document.getElementById('config-ai-api-url').value = universeConfigState.ai_api_base_url;
+  document.getElementById('config-ai-model').value = universeConfigState.ai_model;
   updateFieldCharCount('config-f-description');
   setConfigIllusPreview(universeConfigState.illustration_url, universeConfigState.illustration_position);
   populateConfigThemeSelect(universeConfigState.theme_name);
@@ -1319,9 +1328,11 @@ async function saveUniverseConfig() {
       illustration_position: universeConfigState.illustration_position || 0,
       theme_name: universeConfigState.theme_name || '',
       char_block_config: charBlockConfig,
+      ai_api_base_url: document.getElementById('config-ai-api-url').value.trim(),
+      ai_model: document.getElementById('config-ai-model').value.trim(),
     })
     .eq('id', currentUniverse.id)
-    .select('id, owner_id, name, description, illustration_url, illustration_position, theme_name, char_block_config, created_at, updated_at')
+    .select('id, owner_id, name, description, illustration_url, illustration_position, theme_name, char_block_config, ai_api_base_url, ai_model, created_at, updated_at')
     .single();
 
   if (error) {
@@ -1337,6 +1348,7 @@ async function saveUniverseConfig() {
 }
 
 function onSignedOut() {
+  if (typeof assistant !== 'undefined') assistant.resetForSignOut();
   currentUser = null;
   currentUniverse = null;
   userUniverses = [];
@@ -1359,6 +1371,7 @@ function onSignedOut() {
 
 function showView(view) {
   if (view === 'config' && !canConfigureUniverse()) view = 'list';
+  if (view === 'assistant' && !isUniverseGM()) view = 'list';
   if (view !== 'config' && currentUniverse) applyTheme(currentUniverse.theme_name || '');
 
   const views = [
@@ -1367,6 +1380,7 @@ function showView(view) {
     'documents', 'doc-editor', 'doc-reader',
     'campaigns', 'campaign-detail', 'campaign-editor',
     'map',
+    'assistant',
     'config',
   ];
   views.forEach(v => document.getElementById('view-' + v)?.classList.toggle('active', v === view));
@@ -1376,6 +1390,7 @@ function showView(view) {
   const inDoc      = ['documents', 'doc-editor', 'doc-reader'].includes(view);
   const inCampaign = ['campaigns', 'campaign-detail', 'campaign-editor'].includes(view);
   const inMap = view === 'map';
+  const inAssistant = view === 'assistant';
   const inConfig = view === 'config';
 
   document.getElementById('nav-list').classList.toggle('active', inPer);
@@ -1383,6 +1398,7 @@ function showView(view) {
   document.getElementById('nav-documents').classList.toggle('active', inDoc);
   document.getElementById('nav-campaigns').classList.toggle('active', inCampaign);
   document.getElementById('nav-map')?.classList.toggle('active', inMap);
+  document.getElementById('nav-assistant')?.classList.toggle('active', inAssistant);
   document.getElementById('nav-config')?.classList.toggle('active', inConfig);
 
   const shareBtnMap = {
@@ -1398,7 +1414,7 @@ function showView(view) {
     if (el) el.style.display = show ? '' : 'none';
   });
 
-  const listViews = ['list', 'chronicles', 'documents', 'campaigns', 'map', 'config'];
+  const listViews = ['list', 'chronicles', 'documents', 'campaigns', 'map', 'assistant', 'config'];
   const langSelect = document.getElementById('lang-select');
   const isMobileTopbar = window.matchMedia('(max-width: 768px)').matches;
   const showLangSelect = !isMobileTopbar || listViews.includes(view);
@@ -1421,6 +1437,7 @@ function showView(view) {
   if (view === 'chr-editor')      clearHash();
   if (view === 'campaign-editor') clearHash();
   if (view === 'map') { clearHash(); initMap(); }
+  if (view === 'assistant') { clearHash(); assistant.open(); }
   if (view === 'config') { clearHash(); openUniverseConfigView(); }
   applyTranslations();
   unreadMarkers.refreshNavBadges({ followedChars, followedDocuments, followedChronicles, chrEntries });

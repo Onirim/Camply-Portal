@@ -28,6 +28,7 @@ It ships as a **GitHub template**: fork it, connect your own free Supabase proje
 - Ownership transfer of objects and of whole universes
 - Unread-content indicators
 - Export of your visible data (full archive or Markdown, e.g. to feed an AI)
+- Read-only GM chat assistant grounded in universe or campaign content, using an OpenAI-compatible API configured per universe
 
 **Housekeeping**
 - Inactive universes are automatically paused and archived, then restored on demand
@@ -46,7 +47,7 @@ Vanilla HTML/CSS/JS + [Supabase](https://supabase.com/) (Postgres, Auth, Storage
 |---|---|
 | `index.html` | All views/markup (single page app, view switching via JS) |
 | `scripts.js` | Core: auth, universes, characters, routing |
-| `chronicles.js`, `documents.js`, `campaigns.js`, `tags.js`, `transfert.js`, `export.js`, `unread-markers.js` | Feature modules |
+| `chronicles.js`, `documents.js`, `campaigns.js`, `tags.js`, `transfert.js`, `export.js`, `unread-markers.js`, `assistant.js` | Feature modules |
 | `map.js`, `map-admin.js`, `map-config.js` | Map viewer and per-universe map configuration |
 | `admin-panel.js`, `universe-pause.js`, `whatsnew.js` | Instance administration, universe archiving, and the news/changelog modal shown at login |
 | `editor.js`, `game-system.js` | Character sheet editor — **adapt these for your own game system** |

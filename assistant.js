@@ -1,0 +1,530 @@
+// Camply — assistant conversationnel en lecture seule.
+// Les données restent dans le navigateur pour la recherche RAG; seuls les
+// extraits pertinents et l'historique récent sont envoyés à l'API choisie.
+
+const assistant = (() => {
+  const state = {
+    apiKey: '',
+    conversation: [],
+    scope: 'universe',
+    universeId: null,
+    sending: false,
+    generation: 0,
+    controller: null,
+  };
+
+  const STOP_WORDS = new Set((
+    'a à au aux avec ce ces dans de des du elle en et eux il je la le les leur lui ma mais me même mes moi mon ne nos notre nous on ou par pas pour qu que quelle quelles quels qui sa sans se ses son sur ta te tes toi ton tu un une vos votre vous y ' +
+    'the a an and are as at be by for from has have he her hers him his i in is it its me my of on or our ours she that the their theirs them they this those to was we were what when where which who will with you your yours ' +
+    'propose proposer idée idées scenario scénario aide aide moi peux peut comment est sont faire dans univers campagne'
+  ).split(/\s+/));
+
+  function normalize(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function textValue(value) {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'string') return value.trim();
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    if (Array.isArray(value)) {
+      return value.map(textValue).filter(Boolean).join('; ');
+    }
+    if (typeof value === 'object') {
+      return Object.entries(value)
+        .map(([key, child]) => {
+          if (key.startsWith('_') || child === null || child === undefined || child === '') return '';
+          const rendered = textValue(child);
+          return rendered ? key.replace(/[_-]+/g, ' ') + ': ' + rendered : '';
+        })
+        .filter(Boolean)
+        .join('\n');
+    }
+    return '';
+  }
+
+  function cleanMarkdown(value) {
+    return String(value || '')
+      .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/<[^>]*>/g, ' ')
+      .trim();
+  }
+
+  function addChunks(chunks, title, kind, value) {
+    const body = cleanMarkdown(value);
+    const full = [title, body].filter(Boolean).join('\n\n').trim();
+    if (!full) return;
+
+    let start = 0;
+    while (start < full.length) {
+      let end = Math.min(start + 1350, full.length);
+      if (end < full.length) {
+        const paragraphEnd = full.lastIndexOf('\n\n', end);
+        const wordEnd = full.lastIndexOf(' ', end);
+        if (paragraphEnd > start + 650) end = paragraphEnd;
+        else if (wordEnd > start + 650) end = wordEnd;
+      }
+      const content = full.slice(start, end).trim();
+      if (content) chunks.push({ title, kind, content, normalized: normalize(content) });
+      if (end >= full.length) break;
+      start = Math.max(start + 1, end - 140);
+    }
+  }
+
+  function buildCorpus(model, selectedCampaign) {
+    const chunks = [];
+    addChunks(chunks, 'Univers : ' + (currentUniverse?.name || ''), 'universe', currentUniverse?.description || '');
+    if (selectedCampaign) {
+      addChunks(
+        chunks,
+        'Campagne : ' + (selectedCampaign.title || t('search_untitled')),
+        'campaign',
+        selectedCampaign.description || ''
+      );
+    }
+
+    (model.allChars || []).forEach(character => {
+      const fields = {};
+      Object.entries(character || {}).forEach(([key, value]) => {
+        if (key.startsWith('_') || [
+          'id', 'user_id', 'universe_id', 'is_public', 'share_code',
+          'illustration_url', 'illustration_position', 'created_at', 'updated_at',
+        ].includes(key)) return;
+        if (value !== null && value !== undefined && value !== '') fields[key] = value;
+      });
+      addChunks(chunks, 'Personnage : ' + (character.name || t('search_untitled')), 'character', textValue(fields));
+    });
+
+    (model.allChronicles || []).forEach(chronicle => {
+      const entries = model.entriesByChronicle?.[chronicle.id] || [];
+      addChunks(
+        chunks,
+        'Chronique : ' + (chronicle.title || t('search_untitled')),
+        'chronicle',
+        [
+          chronicle.description || '',
+          ...entries.map(entry => (entry.title ? 'Entrée : ' + entry.title + '\n' : '') + (entry.content || '')),
+        ].filter(Boolean).join('\n\n')
+      );
+    });
+
+    (model.allDocs || []).forEach(doc => {
+      addChunks(chunks, 'Document : ' + (doc.title || t('search_untitled')), 'document', doc.content || '');
+    });
+
+    (model.mapItems || []).forEach(item => {
+      const layer = item.layer || {};
+      const mapName = (typeof maps !== 'undefined' && maps?.[layer.map_key]?.name) || layer.map_key || t('nav_map');
+      const lines = [];
+      (item.markers || []).forEach(marker => {
+        lines.push('Lieu : ' + (marker.name || '') + '\n' + (marker.description || ''));
+      });
+      (item.areas || []).forEach(area => {
+        lines.push('Zone : ' + (area.name || '') + '\n' + (area.description || ''));
+      });
+      addChunks(
+        chunks,
+        'Carte : ' + mapName + (layer.name ? ' — ' + layer.name : ''),
+        'map',
+        lines.join('\n\n')
+      );
+    });
+
+    return chunks;
+  }
+
+  function retrieve(chunks, question, recentQuestions) {
+    const queryText = [recentQuestions.join(' '), question].filter(Boolean).join(' ');
+    const query = normalize(queryText);
+    const terms = [...new Set(query.split(' ').filter(term => term.length > 2 && !STOP_WORDS.has(term)))];
+    if (!chunks.length) return { context: '', sources: [] };
+
+    if (!terms.length) {
+      const fallback = chunks.slice(0, 5);
+      return formatContext(fallback);
+    }
+
+    const documentFrequency = new Map();
+    chunks.forEach(chunk => {
+      const words = new Set(chunk.normalized.split(' '));
+      terms.forEach(term => {
+        if (words.has(term)) documentFrequency.set(term, (documentFrequency.get(term) || 0) + 1);
+      });
+    });
+
+    const ranked = chunks.map((chunk, index) => {
+      let score = 0;
+      terms.forEach(term => {
+        const haystack = ' ' + chunk.normalized + ' ';
+        const needle = ' ' + term + ' ';
+        let count = 0;
+        let position = haystack.indexOf(needle);
+        while (position !== -1) {
+          count += 1;
+          position = haystack.indexOf(needle, position + needle.length);
+        }
+        if (count) {
+          const frequency = documentFrequency.get(term) || 1;
+          const inverseFrequency = Math.log(1 + (chunks.length + 1) / (frequency + 1));
+          score += (1 + Math.log(count)) * inverseFrequency;
+        }
+      });
+      if (query && chunk.normalized.includes(query)) score += 4;
+      return { chunk, index, score };
+    }).filter(row => row.score > 0)
+      .sort((a, b) => b.score - a.score || a.index - b.index);
+
+    const selected = ranked.length
+      ? ranked.slice(0, 7).map(row => row.chunk)
+      : chunks.slice(0, 5);
+    return formatContext(selected);
+  }
+
+  function formatContext(chunks) {
+    const sourceNumbers = new Map();
+    const sources = [];
+    const sections = [];
+    let usedChars = 0;
+    for (const chunk of chunks) {
+      const knownNumber = sourceNumbers.get(chunk.title);
+      const number = knownNumber || sources.length + 1;
+      const section = '[' + number + '] ' + chunk.content;
+      if (usedChars + section.length > 7600 && sections.length) continue;
+      if (!knownNumber) {
+        sourceNumbers.set(chunk.title, number);
+        sources.push({ title: chunk.title, kind: chunk.kind });
+      }
+      sections.push(section);
+      usedChars += section.length;
+    }
+    return { context: sections.join('\n\n---\n\n'), sources };
+  }
+
+  function selectedCampaign() {
+    if (!state.scope.startsWith('campaign:')) return null;
+    return campaigns?.[state.scope.slice('campaign:'.length)] || null;
+  }
+
+  function populateScopeSelect() {
+    const select = document.getElementById('assistant-scope');
+    if (!select) return;
+    const previous = state.scope;
+    select.replaceChildren();
+
+    const universeOption = document.createElement('option');
+    universeOption.value = 'universe';
+    universeOption.textContent = t('assistant_scope_universe');
+    select.appendChild(universeOption);
+
+    Object.values(campaigns || {})
+      .sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+      .forEach(campaign => {
+        const option = document.createElement('option');
+        option.value = 'campaign:' + campaign.id;
+        option.textContent = campaign.title || t('search_untitled');
+        select.appendChild(option);
+      });
+
+    if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    else select.value = 'universe';
+    state.scope = select.value;
+  }
+
+  function renderConversation() {
+    const container = document.getElementById('assistant-messages');
+    if (!container) return;
+    container.replaceChildren();
+
+    if (!state.conversation.length) {
+      const empty = document.createElement('div');
+      empty.className = 'assistant-empty';
+      empty.textContent = t('assistant_welcome');
+      container.appendChild(empty);
+      return;
+    }
+
+    state.conversation.forEach(message => {
+      const row = document.createElement('article');
+      row.className = 'assistant-message assistant-message-' + message.role;
+      const label = document.createElement('div');
+      label.className = 'assistant-message-label';
+      label.textContent = message.role === 'user' ? t('assistant_you') : t('assistant_name');
+      const body = document.createElement('div');
+      body.className = 'assistant-message-body';
+      body.textContent = message.content;
+      row.append(label, body);
+
+      if (message.role === 'assistant' && message.sources?.length) {
+        const list = document.createElement('div');
+        list.className = 'assistant-message-sources';
+        const caption = document.createElement('span');
+        caption.textContent = t('assistant_sources');
+        list.appendChild(caption);
+        message.sources.forEach((source, index) => {
+          const item = document.createElement('span');
+          item.className = 'assistant-source-chip';
+          item.textContent = '[' + (index + 1) + '] ' + source.title;
+          list.appendChild(item);
+        });
+        row.appendChild(list);
+      }
+      container.appendChild(row);
+    });
+
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function setStatus(message, isError = false) {
+    const status = document.getElementById('assistant-status');
+    if (!status) return;
+    status.textContent = message || '';
+    status.classList.toggle('error', !!isError);
+  }
+
+  function updateControls() {
+    const input = document.getElementById('assistant-question');
+    const button = document.getElementById('assistant-send-btn');
+    if (input) input.disabled = state.sending;
+    if (button) button.disabled = state.sending;
+  }
+
+  function invalidatePendingRequest() {
+    state.generation += 1;
+    state.controller?.abort();
+    state.controller = null;
+    state.sending = false;
+    updateControls();
+  }
+
+  function apiEndpoint(baseUrl) {
+    let url;
+    try {
+      url = new URL(String(baseUrl || '').trim());
+    } catch {
+      throw new Error(t('assistant_invalid_url'));
+    }
+    if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') {
+      throw new Error(t('assistant_https_required'));
+    }
+    url.hash = '';
+    url.pathname = url.pathname.replace(/\/+$/, '');
+    if (!url.pathname.endsWith('/chat/completions')) url.pathname += '/chat/completions';
+    return url.toString();
+  }
+
+  function responseText(data) {
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content === 'string') return content.trim();
+    if (Array.isArray(content)) {
+      return content.map(part => typeof part === 'string' ? part : (part?.text || '')).join('').trim();
+    }
+    return '';
+  }
+
+  function providerError(data, status) {
+    const detail = data?.error?.message || data?.message || '';
+    if (status === 401 || status === 403) return t('assistant_error_auth');
+    if (status === 429) return t('assistant_error_quota');
+    return t('assistant_error_provider') + (detail ? ' ' + detail : ' HTTP ' + status);
+  }
+
+  async function send(event) {
+    event?.preventDefault();
+    if (!isUniverseGM() || state.sending) return;
+
+    const input = document.getElementById('assistant-question');
+    const question = (input?.value || '').trim();
+    const apiKeyInput = document.getElementById('assistant-api-key');
+    if (!question) return;
+    if (question.length > 3000) {
+      setStatus(t('assistant_question_too_long'), true);
+      return;
+    }
+
+    const baseUrl = String(currentUniverse?.ai_api_base_url || '').trim();
+    const model = String(currentUniverse?.ai_model || '').trim();
+    const apiKey = String(apiKeyInput ? apiKeyInput.value : state.apiKey).trim();
+    if (!baseUrl || !model) {
+      setStatus(t('assistant_config_missing'), true);
+      return;
+    }
+    if (!apiKey) {
+      setStatus(t('assistant_key_required'), true);
+      apiKeyInput?.focus();
+      return;
+    }
+    state.apiKey = apiKey;
+    const requestGeneration = ++state.generation;
+    state.sending = true;
+    state.conversation.push({ role: 'user', content: question });
+    if (input) input.value = '';
+    renderConversation();
+    setStatus(t('assistant_searching'));
+    updateControls();
+
+    try {
+      const campaign = selectedCampaign();
+      const exportContext = campaign
+        ? { scope: 'campaign', campaign: { id: campaign.id, title: campaign.title || '', description: campaign.description || '' } }
+        : { scope: 'universe', campaign: null };
+      if (typeof _gatherExportModel !== 'function') {
+        throw new Error(t('assistant_context_unavailable'));
+      }
+      const modelData = await _gatherExportModel(exportContext);
+      if (requestGeneration !== state.generation) return;
+      const corpus = buildCorpus(modelData, campaign);
+      const recentQuestions = state.conversation
+        .filter(item => item.role === 'user')
+        .slice(-4, -1)
+        .map(item => item.content);
+      const retrieved = retrieve(corpus, question, recentQuestions);
+      const contextText = retrieved.context || t('assistant_no_context');
+      const systemPrompt = [
+        t('assistant_system_prompt'),
+        '',
+        t('assistant_context_label'),
+        contextText,
+      ].join('\n');
+      const history = state.conversation.slice(-8).map(item => ({
+        role: item.role,
+        content: item.content,
+      }));
+
+      setStatus(t('assistant_generating'));
+      const controller = new AbortController();
+      state.controller = controller;
+      const timeout = setTimeout(() => controller.abort(), 60000);
+      let response;
+      try {
+        response = await fetch(apiEndpoint(baseUrl), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + apiKey,
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'system', content: systemPrompt }, ...history],
+            temperature: 0.6,
+            max_tokens: 700,
+            stream: false,
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      let data = null;
+      try { data = await response.json(); } catch { data = null; }
+      if (requestGeneration !== state.generation) return;
+      if (!response.ok) throw new Error(providerError(data, response.status));
+      const answer = responseText(data);
+      if (!answer) throw new Error(t('assistant_empty_response'));
+      state.conversation.push({
+        role: 'assistant',
+        content: answer,
+        sources: retrieved.sources,
+      });
+      setStatus('');
+    } catch (error) {
+      if (requestGeneration !== state.generation) return;
+      const message = error?.name === 'AbortError'
+        ? t('assistant_timeout')
+        : (error instanceof TypeError ? t('assistant_error_network') : (error?.message || t('assistant_error_network')));
+      state.conversation.push({ role: 'assistant', content: message, sources: [] });
+      setStatus(t('assistant_error_notice'), true);
+    } finally {
+      if (requestGeneration !== state.generation) return;
+      state.controller = null;
+      state.sending = false;
+      updateControls();
+      renderConversation();
+      input?.focus();
+    }
+  }
+
+  function open() {
+    if (!isUniverseGM()) {
+      showView('list');
+      return;
+    }
+    if (state.universeId !== currentUniverse?.id) {
+      invalidatePendingRequest();
+      state.universeId = currentUniverse?.id || null;
+      state.conversation = [];
+      state.scope = 'universe';
+      state.apiKey = '';
+    }
+    populateScopeSelect();
+    const keyInput = document.getElementById('assistant-api-key');
+    if (keyInput) keyInput.value = state.apiKey;
+    const configStatus = document.getElementById('assistant-config-status');
+    if (configStatus) {
+      configStatus.textContent = currentUniverse?.ai_api_base_url && currentUniverse?.ai_model
+        ? t('assistant_config_ready') + ' ' + currentUniverse.ai_model
+        : t('assistant_config_missing');
+      configStatus.classList.toggle('error', !(currentUniverse?.ai_api_base_url && currentUniverse?.ai_model));
+    }
+    renderConversation();
+    setStatus('');
+  }
+
+  function changeScope(value) {
+    invalidatePendingRequest();
+    state.scope = value || 'universe';
+    state.conversation = [];
+    setStatus('');
+    renderConversation();
+  }
+
+  function clearConversation() {
+    invalidatePendingRequest();
+    state.conversation = [];
+    setStatus('');
+    renderConversation();
+  }
+
+  function clearApiKey() {
+    state.apiKey = '';
+    const input = document.getElementById('assistant-api-key');
+    if (input) input.value = '';
+    setStatus(t('assistant_key_cleared'));
+  }
+
+  function setApiKey(value) {
+    state.apiKey = String(value || '');
+  }
+
+  function handleComposerKeydown(event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  }
+
+  function resetForSignOut() {
+    invalidatePendingRequest();
+    state.apiKey = '';
+    state.conversation = [];
+    state.scope = 'universe';
+    state.universeId = null;
+  }
+
+  return {
+    open,
+    send,
+    changeScope,
+    clearConversation,
+    clearApiKey,
+    setApiKey,
+    handleComposerKeydown,
+    resetForSignOut,
+  };
+})();
