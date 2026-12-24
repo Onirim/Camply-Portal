@@ -19,6 +19,7 @@ function editChar(id, dataOverride) {
   if (!state.characteristics) state.characteristics = [];
   if (!state.skills)          state.skills          = [];
   if (!state.traits)          state.traits          = [];
+  if (state.character_type !== 'npc') state.character_type = 'pc';
   if (state.level === undefined || state.level === null) state.level = 0;
 
   currentSecretDraft = '';
@@ -41,6 +42,7 @@ function editChar(id, dataOverride) {
 
 function populateEditor() {
   document.getElementById('f-name').value  = state.name || '';
+  document.getElementById('f-character-type').value = state.character_type || 'pc';
   document.getElementById('f-sub').value   = state.subtitle || '';
   document.getElementById('f-race').value  = state.race || '';
   document.getElementById('f-class').value = state.class || '';
@@ -326,6 +328,7 @@ function changeLevel(delta, event) {
 
 function updatePreview() {
   state.name     = document.getElementById('f-name').value;
+  state.character_type = document.getElementById('f-character-type')?.value === 'npc' ? 'npc' : 'pc';
   state.subtitle = document.getElementById('f-sub').value;
   state.race     = document.getElementById('f-race').value;
   state.class    = document.getElementById('f-class').value;

@@ -18,6 +18,7 @@ const GAME_SUBTITLE = 'Gestionnaire de campagne';
 function freshState() {
   return {
     name:                  '',
+    character_type:        'pc',     // pc | npc
     subtitle:              '',      // titre / occupation
     race:                  '',      // race
     class:                 '',      // classe
@@ -90,6 +91,11 @@ function levelRenderPrefix() {
 // ══════════════════════════════════════════════════════════════
 
 function renderCharCardBody(c) {
+  const characterType = c.character_type === 'npc' ? 'npc' : 'pc';
+  const characterTypeLabel = characterType === 'npc'
+    ? t('character_type_pnj')
+    : t('character_type_pj');
+
   // Race + classe + niveau (niveau masqué si 0 ou si bloc désactivé)
   const raceTag = c.race && blockVisible('race')
     ? `<span class="card-race-tag">${esc(c.race)}</span>` : '';
@@ -108,6 +114,7 @@ function renderCharCardBody(c) {
   const descriptionHtml = `<div class="card-desc">${esc(descriptionExcerpt)}</div>`;
 
   return `
+    <span class="card-character-type ${characterType}">${characterTypeLabel}</span>
     <div class="card-name">${esc(c.name) || '—'}</div>
     ${c.subtitle && blockVisible('subtitle') ? `<div class="card-sub">${esc(c.subtitle)}</div>` : ''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">

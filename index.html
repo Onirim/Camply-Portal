@@ -701,6 +701,14 @@
               oninput="updatePreview()">
           </div>
 
+          <div class="field">
+            <label for="f-character-type" data-i18n="editor_field_character_type">Type de personnage</label>
+            <select id="f-character-type" onchange="updatePreview()">
+              <option value="pc" data-i18n="character_type_pj">PJ</option>
+              <option value="npc" data-i18n="character_type_pnj">PNJ</option>
+            </select>
+          </div>
+
           <div class="field" id="field-subtitle-wrap">
             <label id="lbl-subtitle" data-i18n="editor_field_subtitle">Titre / Occupation</label>
             <input type="text" id="f-sub"
