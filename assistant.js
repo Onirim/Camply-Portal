@@ -30,6 +30,17 @@ const assistant = (() => {
       .trim();
   }
 
+  function isScenarioIdeationQuestion(question) {
+    const words = new Set(normalize(question).split(' '));
+    const mentionsScenario = ['scenario', 'scenarios'].some(word => words.has(word));
+    const asksForIdeas = [
+      'idee', 'idees', 'propose', 'proposer', 'suggestion', 'suggestions',
+      'inspiration', 'inspirations', 'imagine', 'imaginer', 'invente',
+      'inventer', 'donne', 'donner', 'idea', 'ideas', 'suggest',
+    ].some(word => words.has(word));
+    return mentionsScenario && asksForIdeas;
+  }
+
   function textValue(value) {
     if (value === null || value === undefined) return '';
     if (typeof value === 'string') return value.trim();
@@ -168,8 +179,9 @@ const assistant = (() => {
 
       if (rotate) {
         // Broad questions have no useful relevance score. Rotate through
-        // distinct sources within each kind so long entries do not occupy
-        // several slots and the same first character is not reused.
+        // distinct sources within each kind. For scenario ideas, rows arrive
+        // relevance-sorted, so this keeps the strongest source per kind while
+        // rotating ties and sources without a lexical match.
         const offset = state.openQueryCursor++;
         const sourceGroups = groups.map(group => {
           const seenTitles = new Set();
@@ -183,8 +195,11 @@ const assistant = (() => {
           let added = false;
           sourceGroups.forEach((group, groupIndex) => {
             if (selected.length >= maxChunks || !group.length) return;
-            const row = group[(offset + groupIndex + depth) % group.length];
-            if (selectedIndexes.has(row.index)) return;
+            const available = group.filter(row => !selectedIndexes.has(row.index));
+            if (!available.length) return;
+            const bestScore = Number(available[0].score) || 0;
+            const bestRows = available.filter(row => (Number(row.score) || 0) === bestScore);
+            const row = bestRows[(offset + groupIndex + depth) % bestRows.length];
             selected.push(row);
             selectedIndexes.add(row.index);
             added = true;
@@ -211,7 +226,8 @@ const assistant = (() => {
       return selected.map(row => row.chunk);
     }
 
-    const queryText = [recentQuestions.join(' '), question].filter(Boolean).join(' ');
+    const ideaQuery = isScenarioIdeationQuestion(question);
+    const queryText = [ideaQuery ? '' : recentQuestions.join(' '), question].filter(Boolean).join(' ');
     const query = normalize(queryText);
     const terms = [...new Set(query.split(' ').filter(term => term.length > 2 && !STOP_WORDS.has(term)))];
     if (!chunks.length) return { context: '', sources: [] };
@@ -229,7 +245,7 @@ const assistant = (() => {
       });
     });
 
-    const ranked = chunks.map((chunk, index) => {
+    const scored = chunks.map((chunk, index) => {
       let score = 0;
       terms.forEach(term => {
         const haystack = ' ' + chunk.normalized + ' ';
@@ -248,7 +264,14 @@ const assistant = (() => {
       });
       if (query && chunk.normalized.includes(query)) score += 4;
       return { chunk, index, score };
-    }).filter(row => row.score > 0)
+    });
+
+    if (ideaQuery) {
+      const diverseRows = scored.sort((a, b) => b.score - a.score || a.index - b.index);
+      return formatContext(selectBalanced(diverseRows, true));
+    }
+
+    const ranked = scored.filter(row => row.score > 0)
       .sort((a, b) => b.score - a.score || a.index - b.index);
 
     const selected = selectBalanced(ranked.length
