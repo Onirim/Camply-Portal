@@ -95,6 +95,7 @@ function renderCharCardBody(c) {
   const characterTypeLabel = characterType === 'npc'
     ? t('character_type_pnj')
     : t('character_type_pj');
+  const characterTypeTag = `<span class="card-character-type ${characterType}">${characterTypeLabel}</span>`;
 
   // Race + classe + niveau (niveau masqué si 0 ou si bloc désactivé)
   const raceTag = c.race && blockVisible('race')
@@ -114,11 +115,10 @@ function renderCharCardBody(c) {
   const descriptionHtml = `<div class="card-desc">${esc(descriptionExcerpt)}</div>`;
 
   return `
-    <span class="card-character-type ${characterType}">${characterTypeLabel}</span>
     <div class="card-name">${esc(c.name) || '—'}</div>
     ${c.subtitle && blockVisible('subtitle') ? `<div class="card-sub">${esc(c.subtitle)}</div>` : ''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-      ${raceTag}${classTag}${lvlTag}
+      ${characterTypeTag}${raceTag}${classTag}${lvlTag}
     </div>
     ${descriptionHtml}
   `;
