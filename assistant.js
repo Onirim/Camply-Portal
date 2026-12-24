@@ -258,8 +258,16 @@ const assistant = (() => {
       label.textContent = message.role === 'user' ? t('assistant_you') : t('assistant_name');
       const body = document.createElement('div');
       body.className = 'assistant-message-body';
-      body.textContent = message.content;
+      if (message.role === 'assistant') body.replaceChildren(renderAssistantMarkdown(message.content));
+      else body.textContent = message.content;
       row.append(label, body);
+
+      if (message.truncated) {
+        const notice = document.createElement('div');
+        notice.className = 'assistant-message-truncated';
+        notice.textContent = t('assistant_response_truncated');
+        row.appendChild(notice);
+      }
 
       if (message.role === 'assistant' && message.sources?.length) {
         const list = document.createElement('div');
@@ -279,6 +287,57 @@ const assistant = (() => {
     });
 
     container.scrollTop = container.scrollHeight;
+  }
+
+  function renderAssistantMarkdown(markdown) {
+    if (typeof marked === 'undefined' || typeof marked.parse !== 'function') {
+      return document.createTextNode(String(markdown || ''));
+    }
+
+    const template = document.createElement('template');
+    template.innerHTML = marked.parse(String(markdown || ''), { breaks: true });
+    const allowedTags = new Set([
+      'A', 'BLOCKQUOTE', 'BR', 'CODE', 'DEL', 'EM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+      'HR', 'LI', 'OL', 'P', 'PRE', 'STRONG', 'TABLE', 'TBODY', 'TD', 'TH', 'THEAD', 'TR', 'UL',
+    ]);
+    const blockedTags = new Set([
+      'EMBED', 'FORM', 'IFRAME', 'LINK', 'MATH', 'META', 'OBJECT', 'SCRIPT', 'STYLE', 'SVG', 'TEMPLATE',
+    ]);
+
+    function cleanNode(node) {
+      if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.textContent || '');
+      if (node.nodeType !== Node.ELEMENT_NODE) return null;
+
+      const tagName = node.tagName.toUpperCase();
+      if (blockedTags.has(tagName)) return null;
+      const children = [...node.childNodes].map(cleanNode).filter(Boolean);
+      if (!allowedTags.has(tagName)) {
+        const fragment = document.createDocumentFragment();
+        children.forEach(child => fragment.appendChild(child));
+        return fragment;
+      }
+
+      const clean = document.createElement(tagName.toLowerCase());
+      children.forEach(child => clean.appendChild(child));
+      if (tagName === 'A') {
+        const rawHref = node.getAttribute('href') || '';
+        try {
+          const url = new URL(rawHref, window.location.href);
+          if (['http:', 'https:', 'mailto:'].includes(url.protocol)) {
+            clean.setAttribute('href', url.href);
+            if (url.protocol !== 'mailto:') {
+              clean.setAttribute('target', '_blank');
+              clean.setAttribute('rel', 'noopener noreferrer');
+            }
+          }
+        } catch { /* conserve le texte du lien sans URL invalide */ }
+      }
+      return clean;
+    }
+
+    const fragment = document.createDocumentFragment();
+    [...template.content.childNodes].map(cleanNode).filter(Boolean).forEach(node => fragment.appendChild(node));
+    return fragment;
   }
 
   function setStatus(message, isError = false) {
@@ -397,6 +456,7 @@ const assistant = (() => {
       state.conversation.push({
         role: 'assistant',
         content: answer,
+        truncated: ['length', 'model_length'].includes(envelope.data?.choices?.[0]?.finish_reason),
         sources: retrieved.sources,
       });
       setStatus('');
