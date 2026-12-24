@@ -122,19 +122,31 @@ const assistant = (() => {
     (model.mapItems || []).forEach(item => {
       const layer = item.layer || {};
       const mapName = (typeof maps !== 'undefined' && maps?.[layer.map_key]?.name) || layer.map_key || t('nav_map');
-      const lines = [];
+      const layerName = layer.name || (layer.is_default ? t('map_layer_default_name') : t('map_layer_unnamed'));
+      const mapContext = ['Carte : ' + mapName, 'Couche : ' + layerName];
       (item.markers || []).forEach(marker => {
-        lines.push('Lieu : ' + (marker.name || '') + '\n' + (marker.description || ''));
+        const name = marker.name || t('search_untitled');
+        const position = Number.isFinite(Number(marker.x)) && Number.isFinite(Number(marker.y))
+          ? `Position relative à la carte : x=${Number(marker.x).toFixed(3)}, y=${Number(marker.y).toFixed(3)}`
+          : '';
+        addChunks(
+          chunks,
+          'Marqueur : ' + name + ' — ' + mapName + ' / ' + layerName,
+          'map-marker',
+          [...mapContext, 'Lieu : ' + name, position, marker.description ? 'Description : ' + marker.description : '']
+            .filter(Boolean).join('\n')
+        );
       });
       (item.areas || []).forEach(area => {
-        lines.push('Zone : ' + (area.name || '') + '\n' + (area.description || ''));
+        const name = area.name || t('map_area_unnamed');
+        addChunks(
+          chunks,
+          'Aire : ' + name + ' — ' + mapName + ' / ' + layerName,
+          'map-area',
+          [...mapContext, 'Aire : ' + name, area.description ? 'Description : ' + area.description : '']
+            .filter(Boolean).join('\n')
+        );
       });
-      addChunks(
-        chunks,
-        'Carte : ' + mapName + (layer.name ? ' — ' + layer.name : ''),
-        'map',
-        lines.join('\n\n')
-      );
     });
 
     return chunks;

@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="chronicles.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="documents.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="campaigns.css?v=2026.08.12.2" />
-<link rel="stylesheet" href="assistant.css?v=2026.12.24.4" />
+<link rel="stylesheet" href="assistant.css?v=2026.12.24.7" />
 <link rel="stylesheet" href="map.css?v=2026.12.12.2" />
 <link rel="stylesheet" href="transfert.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="invites.css?v=2026.08.12.2" />
@@ -1783,6 +1783,14 @@
         </div>
       </header>
 
+      <div class="assistant-service-info">
+        <span class="assistant-service-title" data-i18n="assistant_api_title">Service Mistral</span>
+        <span id="assistant-config-status" class="assistant-config-status"></span>
+        <p class="assistant-privacy-note" data-i18n="assistant_privacy_note">
+          Le service IA est configuré par l'administration. Les extraits de contexte nécessaires à la réponse sont transmis à Mistral.
+        </p>
+      </div>
+
       <div class="assistant-layout">
         <section class="assistant-chat" aria-label="Assistant de campagne">
           <div id="assistant-messages" aria-live="polite"></div>
@@ -1796,18 +1804,6 @@
           </form>
         </section>
 
-        <aside class="assistant-side">
-          <div class="assistant-side-title" data-i18n="assistant_api_title">Connexion API</div>
-          <div id="assistant-config-status" class="assistant-config-status"></div>
-          <div class="assistant-quota">
-            <div class="assistant-quota-label" data-i18n="assistant_quota_label">Quota</div>
-            <strong data-i18n="assistant_quota_unlimited">Sans limite pour le moment</strong>
-            <p data-i18n="assistant_quota_hint">Le suivi des quotas sera ajouté ici.</p>
-          </div>
-          <p class="assistant-privacy-note" data-i18n="assistant_privacy_note">
-            Le service IA est configuré par l'administration. Les extraits de contexte nécessaires à la réponse sont transmis à Mistral.
-          </p>
-        </aside>
       </div>
     </div>
 
@@ -1924,8 +1920,8 @@
 <script src="siteinfo.js?v=2026.08.12.2"></script>
 <script src="admin-panel.js?v=2026.12.24.5"></script>
 <script src="universe-search.js?v=2026.08.12.2"></script>
-<script src="assistant.js?v=2026.12.24.4"></script>
-<script src="scripts.js?v=2026.12.24.2"></script>
+<script src="assistant.js?v=2026.12.24.6"></script>
+<script src="scripts.js?v=2026.12.24.7"></script>
   <div id="transfer-modal">
   <div id="transfer-modal-panel"></div>
 </div>
