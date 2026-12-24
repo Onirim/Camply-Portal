@@ -12,13 +12,14 @@ const assistant = (() => {
     controller: null,
     configured: false,
     model: '',
+    openQueryCursor: Math.floor(Math.random() * 10000),
   };
 
   const STOP_WORDS = new Set((
     'a à au aux avec ce ces dans de des du elle en et eux il je la le les leur lui ma mais me même mes moi mon ne nos notre nous on ou par pas pour qu que quelle quelles quels qui sa sans se ses son sur ta te tes toi ton tu un une vos votre vous y ' +
     'the a an and are as at be by for from has have he her hers him his i in is it its me my of on or our ours she that the their theirs them they this those to was we were what when where which who will with you your yours ' +
-    'propose proposer idée idées scenario scénario aide aide moi peux peut comment est sont faire dans univers campagne'
-  ).split(/\s+/));
+    'propose proposer idée idées scenario scénarios aide aide moi peux peut comment est sont faire dans univers campagne donne donner give idea ideas suggestions suggest brainstorm'
+  ).split(/\s+/).map(normalize));
 
   function normalize(value) {
     return String(value || '')
@@ -154,27 +155,58 @@ const assistant = (() => {
 
   function retrieve(chunks, question, recentQuestions) {
     const maxChunks = 7;
-    function selectBalanced(rows) {
+    function selectBalanced(rows, rotate = false) {
       const selected = [];
       const selectedIndexes = new Set();
-      const selectedKinds = new Set();
-
-      // Start with the strongest matching excerpt from each source type.
-      for (const row of rows) {
+      const groupsByKind = new Map();
+      rows.forEach(row => {
         const kind = row.chunk.kind || 'other';
-        if (selectedKinds.has(kind)) continue;
-        selected.push(row);
-        selectedIndexes.add(row.index);
-        selectedKinds.add(kind);
-        if (selected.length >= maxChunks) break;
-      }
+        if (!groupsByKind.has(kind)) groupsByKind.set(kind, []);
+        groupsByKind.get(kind).push(row);
+      });
+      const groups = [...groupsByKind.values()];
 
-      // Use any remaining slots for the next strongest matching excerpts.
-      for (const row of rows) {
-        if (selected.length >= maxChunks) break;
-        if (selectedIndexes.has(row.index)) continue;
-        selected.push(row);
-        selectedIndexes.add(row.index);
+      if (rotate) {
+        // Broad questions have no useful relevance score. Rotate through
+        // distinct sources within each kind so long entries do not occupy
+        // several slots and the same first character is not reused.
+        const offset = state.openQueryCursor++;
+        const sourceGroups = groups.map(group => {
+          const seenTitles = new Set();
+          return group.filter(row => {
+            if (seenTitles.has(row.chunk.title)) return false;
+            seenTitles.add(row.chunk.title);
+            return true;
+          });
+        });
+        for (let depth = 0; selected.length < maxChunks; depth += 1) {
+          let added = false;
+          sourceGroups.forEach((group, groupIndex) => {
+            if (selected.length >= maxChunks || !group.length) return;
+            const row = group[(offset + groupIndex + depth) % group.length];
+            if (selectedIndexes.has(row.index)) return;
+            selected.push(row);
+            selectedIndexes.add(row.index);
+            added = true;
+          });
+          if (!added) break;
+        }
+      } else {
+        // Start with the strongest matching excerpt from each source type.
+        for (const group of groups) {
+          const row = group[0];
+          selected.push(row);
+          selectedIndexes.add(row.index);
+          if (selected.length >= maxChunks) break;
+        }
+
+        // Use any remaining slots for the next strongest matching excerpts.
+        for (const row of rows) {
+          if (selected.length >= maxChunks) break;
+          if (selectedIndexes.has(row.index)) continue;
+          selected.push(row);
+          selectedIndexes.add(row.index);
+        }
       }
       return selected.map(row => row.chunk);
     }
@@ -185,7 +217,7 @@ const assistant = (() => {
     if (!chunks.length) return { context: '', sources: [] };
 
     if (!terms.length) {
-      const fallback = selectBalanced(chunks.map((chunk, index) => ({ chunk, index })));
+      const fallback = selectBalanced(chunks.map((chunk, index) => ({ chunk, index })), true);
       return formatContext(fallback);
     }
 
@@ -221,7 +253,7 @@ const assistant = (() => {
 
     const selected = selectBalanced(ranked.length
       ? ranked
-      : chunks.map((chunk, index) => ({ chunk, index })));
+      : chunks.map((chunk, index) => ({ chunk, index })), !ranked.length);
     return formatContext(selected);
   }
 
