@@ -116,6 +116,10 @@ ALTER TABLE public.tags DROP CONSTRAINT IF EXISTS tags_user_id_name_key;
 ALTER TABLE public.tags DROP CONSTRAINT IF EXISTS tags_universe_user_name_key;
 ALTER TABLE public.doc_tags DROP CONSTRAINT IF EXISTS doc_tags_user_id_name_key;
 ALTER TABLE public.doc_tags DROP CONSTRAINT IF EXISTS doc_tags_universe_user_name_key;
+ALTER TABLE public.tags DROP CONSTRAINT IF EXISTS tags_universe_name_key;
+ALTER TABLE public.doc_tags DROP CONSTRAINT IF EXISTS doc_tags_universe_name_key;
+DROP INDEX IF EXISTS public.tags_universe_name_key;
+DROP INDEX IF EXISTS public.doc_tags_universe_name_key;
 
 ALTER TABLE public.tags
   ADD CONSTRAINT tags_universe_name_key UNIQUE (universe_id, normalized_name);
