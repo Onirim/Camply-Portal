@@ -9661,20 +9661,20 @@ END
 WHERE lower(btrim(name)) IN ('pj', 'pc', 'pnj', 'npc');
 
 -- Canonise les anciennes définitions de tags de personnage par univers et
--- nom, sans perdre les associations de chaque utilisateur.
-CREATE TEMP TABLE _character_tag_canonical ON COMMIT DROP AS
-SELECT id,
-       FIRST_VALUE(id) OVER (
-         PARTITION BY universe_id, lower(btrim(name))
-         ORDER BY created_at NULLS FIRST, id
-       ) AS canonical_id
-FROM public.tags;
-
+-- nom, sans dépendre de tables temporaires dans l'éditeur SQL.
 UPDATE public.character_tags ct
-SET tag_id = m.canonical_id
-FROM _character_tag_canonical m
-WHERE ct.tag_id = m.id
-  AND ct.tag_id <> m.canonical_id;
+SET tag_id = canonical.id
+FROM public.tags old
+CROSS JOIN LATERAL (
+  SELECT t.id
+  FROM public.tags t
+  WHERE t.universe_id = old.universe_id
+    AND lower(btrim(t.name)) = lower(btrim(old.name))
+  ORDER BY t.created_at NULLS FIRST, t.id
+  LIMIT 1
+) canonical
+WHERE ct.tag_id = old.id
+  AND ct.tag_id <> canonical.id;
 
 DELETE FROM public.character_tags a
 USING public.character_tags b
@@ -9684,24 +9684,29 @@ WHERE a.ctid < b.ctid
   AND a.tag_id = b.tag_id;
 
 DELETE FROM public.tags t
-USING _character_tag_canonical m
-WHERE t.id = m.id
-  AND m.id <> m.canonical_id;
+WHERE t.id <> (
+  SELECT canonical.id
+  FROM public.tags canonical
+  WHERE canonical.universe_id = t.universe_id
+    AND lower(btrim(canonical.name)) = lower(btrim(t.name))
+  ORDER BY canonical.created_at NULLS FIRST, canonical.id
+  LIMIT 1
+);
 
 -- Même consolidation pour les tags de documents.
-CREATE TEMP TABLE _document_tag_canonical ON COMMIT DROP AS
-SELECT id,
-       FIRST_VALUE(id) OVER (
-         PARTITION BY universe_id, lower(btrim(name))
-         ORDER BY created_at NULLS FIRST, id
-       ) AS canonical_id
-FROM public.doc_tags;
-
 UPDATE public.document_tags dt
-SET tag_id = m.canonical_id
-FROM _document_tag_canonical m
-WHERE dt.tag_id = m.id
-  AND dt.tag_id <> m.canonical_id;
+SET tag_id = canonical.id
+FROM public.doc_tags old
+CROSS JOIN LATERAL (
+  SELECT t.id
+  FROM public.doc_tags t
+  WHERE t.universe_id = old.universe_id
+    AND lower(btrim(t.name)) = lower(btrim(old.name))
+  ORDER BY t.created_at NULLS FIRST, t.id
+  LIMIT 1
+) canonical
+WHERE dt.tag_id = old.id
+  AND dt.tag_id <> canonical.id;
 
 DELETE FROM public.document_tags a
 USING public.document_tags b
@@ -9711,9 +9716,14 @@ WHERE a.ctid < b.ctid
   AND a.tag_id = b.tag_id;
 
 DELETE FROM public.doc_tags t
-USING _document_tag_canonical m
-WHERE t.id = m.id
-  AND m.id <> m.canonical_id;
+WHERE t.id <> (
+  SELECT canonical.id
+  FROM public.doc_tags canonical
+  WHERE canonical.universe_id = t.universe_id
+    AND lower(btrim(canonical.name)) = lower(btrim(t.name))
+  ORDER BY canonical.created_at NULLS FIRST, canonical.id
+  LIMIT 1
+);
 
 -- Les user_id historiques restent nullable pour compatibilité avec les
 -- fonctions de transfert/départ existantes, mais ne portent plus de sens.
