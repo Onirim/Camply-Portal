@@ -28,7 +28,7 @@ It ships as a **GitHub template**: fork it, connect your own free Supabase proje
 - Ownership transfer of objects and of whole universes
 - Unread-content indicators
 - Export of your visible data (full archive or Markdown, e.g. to feed an AI)
-- Read-only GM chat assistant grounded in universe or campaign content, using a centrally configured Mistral API
+- Read-only AI GM assistant grounded in universe or campaign content, using a centrally configured Mistral API
 
 **Housekeeping**
 - Inactive universes are automatically paused and archived, then restored on demand
@@ -36,6 +36,14 @@ It ships as a **GitHub template**: fork it, connect your own free Supabase proje
 - i18n (FR/EN)
 - PWA support (installable, offline shell via service worker)
 - Several ready-made visual themes (see `themes/`)
+
+### AI assistant
+
+Universe owners and GMs can open **GM Assistant** from the navigation. Choose the entire universe or a campaign as the context, then ask a question or request help developing a scenario idea. Camply retrieves relevant excerpts from characters, chronicles, documents, and map markers or areas; the assistant shows the sources used with its answer.
+
+The assistant is read-only and does not change campaign data. Each answer has a **Copy Markdown** button for pasting the original Markdown into a document. **New conversation** clears the current exchange. The relevant excerpts and recent messages are sent to Mistral to generate answers.
+
+An administrator must configure the Mistral model and API key in Camply's admin panel and deploy the `camply-assistant-proxy` Supabase Edge Function before GMs can use the assistant. The API key is stored encrypted in Supabase Vault and is not sent to the browser.
 
 ## Stack
 
@@ -70,7 +78,9 @@ Vanilla HTML/CSS/JS + [Supabase](https://supabase.com/) (Postgres, Auth, Storage
 
    Run `sql/00_fresh_install.sql` in the Supabase SQL Editor, configure Discord auth in Authentication > Providers, and add your GitHub Pages URL in Authentication > URL Configuration.
 
-   For an existing Supabase project, run `sql/59_mistral_ai_admin_config.sql` and then `sql/60_ai_system_prompt_admin.sql`. Deploy the Mistral relay with the [Supabase CLI](https://supabase.com/docs/guides/functions/deploy): `supabase functions deploy camply-assistant-proxy --project-ref YOUR_PROJECT_REF`. Then enter the model, API key, and editable system prompt in the Camply admin panel. The key is encrypted in Supabase Vault and only the server-side relay can read it.
+   For an existing Supabase project, run `sql/59_mistral_ai_admin_config.sql` and then `sql/60_ai_system_prompt_admin.sql`. The fresh-install script already includes these database changes. Deploy the Mistral relay with the [Supabase CLI](https://supabase.com/docs/guides/functions/deploy): `supabase functions deploy camply-assistant-proxy --project-ref YOUR_PROJECT_REF`. Then enter the model, API key, and editable system prompt in the Camply admin panel. The key is encrypted in Supabase Vault and only the server-side relay can read it.
+
+   Fresh installs include the updated **How it works** help text. On existing projects, an administrator can edit that section from the **Info page** card in Camply's admin panel.
 
 4. **Fill in `supabase-client.js`**
 
