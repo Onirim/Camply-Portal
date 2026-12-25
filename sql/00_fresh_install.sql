@@ -9183,6 +9183,7 @@ CREATE TABLE IF NOT EXISTS public.map_areas (
   points        JSONB NOT NULL,
   fill_color    TEXT NOT NULL DEFAULT '#4c8bf5',
   stroke_color  TEXT NOT NULL DEFAULT '#cfe2ff',
+  stroke_style  TEXT NOT NULL DEFAULT 'solid',
   fill_opacity  NUMERIC(3,2) NOT NULL DEFAULT 0.25,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -9196,6 +9197,7 @@ CREATE TABLE IF NOT EXISTS public.map_areas (
   ),
   CONSTRAINT map_areas_fill_color_check CHECK (fill_color ~ '^#[0-9A-Fa-f]{6}$'),
   CONSTRAINT map_areas_stroke_color_check CHECK (stroke_color ~ '^#[0-9A-Fa-f]{6}$'),
+  CONSTRAINT map_areas_stroke_style_check CHECK (stroke_style IN ('none', 'dotted', 'dashed', 'solid')),
   CONSTRAINT map_areas_fill_opacity_check CHECK (fill_opacity >= 0 AND fill_opacity <= 1),
   CONSTRAINT map_areas_layer_owner_map_fkey
     FOREIGN KEY (map_layer_id, user_id, universe_id, map_key)
@@ -10070,3 +10072,22 @@ REVOKE ALL ON FUNCTION public.cleanup_orphan_document_tag_definition() FROM PUBL
 COMMIT;
 
 -- END sql/61_shared_universe_tags.sql
+
+-- ==================================================
+-- BEGIN sql/62_map_area_stroke_style.sql
+-- ==================================================
+BEGIN;
+
+ALTER TABLE public.map_areas
+  ADD COLUMN IF NOT EXISTS stroke_style TEXT NOT NULL DEFAULT 'solid';
+
+ALTER TABLE public.map_areas
+  DROP CONSTRAINT IF EXISTS map_areas_stroke_style_check;
+
+ALTER TABLE public.map_areas
+  ADD CONSTRAINT map_areas_stroke_style_check
+  CHECK (stroke_style IN ('none', 'dotted', 'dashed', 'solid'));
+
+COMMIT;
+
+-- END sql/62_map_area_stroke_style.sql
