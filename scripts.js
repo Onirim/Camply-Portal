@@ -21,7 +21,7 @@ let filterFollowed   = false;
 let charSecrets = {}; 
 let currentSecretDraft = '';
 
-const APP_VERSION = '2026.12.24.11';
+const APP_VERSION = '2026.12.24.12';
 const USER_VISIT_TOUCH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const APP_VERSION_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 let userVisitTouchPromise = null;
@@ -1487,12 +1487,13 @@ function cardHTML(id, c, isFollowed = false) {
         <button class="icon-btn" onclick="event.stopPropagation();editSharedFollowedChar('${id}')"
           title="${t('btn_edit')}">
           ${_editIcon()}
-        </button>
+        </button>` : ''}
+        ${tagBtn}
+        ${canAdminEdit ? `
         <button class="icon-btn danger" onclick="event.stopPropagation();deleteCharFromDB('${id}')"
           title="${t('btn_delete')}">
           ${_trashIcon()}
         </button>` : ''}
-        ${tagBtn}
       </div>
       ${body}
       ${cardTags ? `<div class="card-tags">${cardTags}</div>` : ''}

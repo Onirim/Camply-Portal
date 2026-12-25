@@ -116,14 +116,12 @@ ALTER TABLE public.tags DROP CONSTRAINT IF EXISTS tags_user_id_name_key;
 ALTER TABLE public.tags DROP CONSTRAINT IF EXISTS tags_universe_user_name_key;
 ALTER TABLE public.doc_tags DROP CONSTRAINT IF EXISTS doc_tags_user_id_name_key;
 ALTER TABLE public.doc_tags DROP CONSTRAINT IF EXISTS doc_tags_universe_user_name_key;
-ALTER TABLE public.tags DROP CONSTRAINT IF EXISTS tags_universe_name_key;
-ALTER TABLE public.doc_tags DROP CONSTRAINT IF EXISTS doc_tags_universe_name_key;
-DROP INDEX IF EXISTS public.tags_universe_name_key;
-DROP INDEX IF EXISTS public.doc_tags_universe_name_key;
+DROP INDEX IF EXISTS public.tags_universe_normalized_name_uidx;
+DROP INDEX IF EXISTS public.doc_tags_universe_normalized_name_uidx;
 
-CREATE UNIQUE INDEX IF NOT EXISTS tags_universe_normalized_name_uidx
+CREATE UNIQUE INDEX IF NOT EXISTS tags_universe_name_key
   ON public.tags(universe_id, normalized_name);
-CREATE UNIQUE INDEX IF NOT EXISTS doc_tags_universe_normalized_name_uidx
+CREATE UNIQUE INDEX IF NOT EXISTS doc_tags_universe_name_key
   ON public.doc_tags(universe_id, normalized_name);
 
 -- Les relations de tags manuels deviennent communes à l'univers. La colonne
