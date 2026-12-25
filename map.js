@@ -279,6 +279,11 @@ function _getLegendColors() {
   return (MAP_CONFIG.markerColors || []).filter(c => (labels[c] || '').trim());
 }
 
+// Les aires ont leur propre palette, indépendante des libellés de marqueurs.
+function _getMapAreaColors() {
+  return [...new Set([...(MAP_CONFIG.markerColors || []), '#000000', '#ffffff'])];
+}
+
 function toggleMapColorFilter(color) {
   const hidden = _getHiddenColorsSet();
   if (hidden.has(color)) hidden.delete(color);
@@ -1686,9 +1691,9 @@ function openMapAreaModal(mode, areaId = null) {
   if (mode === 'add' && !_validMapAreaPoints(mapAreaDraftPoints)) return;
   mapAreaModalCtx = { mode, id: areaId };
   const area = mode === 'edit' ? _findMapAreaContext(areaId)?.area : null;
-  const allowedColors = _getLegendColors();
-  const fillDefault = area?.fill_color || allowedColors[0] || null;
-  const strokeDefault = area?.stroke_color || allowedColors[1] || allowedColors[0] || null;
+  const areaColors = _getMapAreaColors();
+  const fillDefault = area?.fill_color || areaColors[0] || null;
+  const strokeDefault = area?.stroke_color || areaColors[1] || areaColors[0] || null;
   mapAreaModalColors = { fill: fillDefault, stroke: strokeDefault };
   document.getElementById('map-area-modal-title').textContent = t(mode === 'add' ? 'map_area_modal_new' : 'map_area_modal_edit');
   document.getElementById('map-area-name').value = area?.name || '';
@@ -1715,19 +1720,22 @@ function _renderMapAreaColorSwatches(kind, currentColor) {
   const container = document.getElementById(`map-area-${kind}-swatches`);
   if (!container) return;
   const labels = _getCurrentColorLabels();
-  const allowedColors = _getLegendColors();
-  const colors = [...allowedColors];
+  const areaColors = _getMapAreaColors();
+  const colors = [...areaColors];
   if (_mapAreaColor(currentColor, '') && !colors.includes(currentColor)) colors.push(currentColor);
-  const selectedColor = colors.includes(currentColor) ? currentColor : (allowedColors[0] || null);
+  const selectedColor = colors.includes(currentColor) ? currentColor : (areaColors[0] || null);
   mapAreaModalColors[kind] = selectedColor;
   if (!colors.length) {
     container.innerHTML = `<div class="map-modal-no-colors">${t('map_modal_no_colors')}</div>`;
     return;
   }
   container.innerHTML = colors.map(color => {
-    const isExistingCustom = !allowedColors.includes(color);
-    const label = labels[color] || (isExistingCustom ? t('map_area_existing_color') : color);
-    return `<button type="button" class="map-color-swatch map-area-color-swatch${color === selectedColor ? ' selected' : ''}"
+    const isExistingCustom = !areaColors.includes(color);
+    const extraColorLabel = color.toLowerCase() === '#000000' ? t('map_area_color_black')
+      : color.toLowerCase() === '#ffffff' ? t('map_area_color_white') : '';
+    const label = labels[color] || extraColorLabel || (isExistingCustom ? t('map_area_existing_color') : color);
+    const lightClass = color.toLowerCase() === '#ffffff' ? ' light' : '';
+    return `<button type="button" class="map-color-swatch map-area-color-swatch${lightClass}${color === selectedColor ? ' selected' : ''}"
       style="background:${_mapAreaColor(color, '#777')}" title="${esc(label)}"
       aria-label="${esc(label)}" aria-pressed="${color === selectedColor}"
       onclick="selectMapAreaColor('${kind}','${color}',this)"></button>`;
