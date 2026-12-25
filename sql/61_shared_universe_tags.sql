@@ -121,10 +121,10 @@ ALTER TABLE public.doc_tags DROP CONSTRAINT IF EXISTS doc_tags_universe_name_key
 DROP INDEX IF EXISTS public.tags_universe_name_key;
 DROP INDEX IF EXISTS public.doc_tags_universe_name_key;
 
-ALTER TABLE public.tags
-  ADD CONSTRAINT tags_universe_name_key UNIQUE (universe_id, normalized_name);
-ALTER TABLE public.doc_tags
-  ADD CONSTRAINT doc_tags_universe_name_key UNIQUE (universe_id, normalized_name);
+CREATE UNIQUE INDEX IF NOT EXISTS tags_universe_normalized_name_uidx
+  ON public.tags(universe_id, normalized_name);
+CREATE UNIQUE INDEX IF NOT EXISTS doc_tags_universe_normalized_name_uidx
+  ON public.doc_tags(universe_id, normalized_name);
 
 -- Les relations de tags manuels deviennent communes à l'univers. La colonne
 -- source distingue les tags automatiques des associations manuelles.
@@ -308,7 +308,7 @@ BEGIN
 
   INSERT INTO public.tags AS existing (user_id, universe_id, name, color)
   VALUES (NULL, NEW.universe_id, v_tag_name, '#9b7de8')
-  ON CONFLICT ON CONSTRAINT tags_universe_name_key
+  ON CONFLICT (universe_id, normalized_name)
   DO UPDATE SET name = existing.name
   RETURNING id INTO v_tag_id;
 
@@ -320,7 +320,7 @@ BEGIN
   IF v_race IS NOT NULL THEN
     INSERT INTO public.tags AS existing (user_id, universe_id, name, color)
     VALUES (NULL, NEW.universe_id, v_race, '#5cbf7a')
-    ON CONFLICT ON CONSTRAINT tags_universe_name_key
+    ON CONFLICT (universe_id, normalized_name)
     DO UPDATE SET name = existing.name
     RETURNING id INTO v_tag_id;
     INSERT INTO public.character_tags (user_id, universe_id, character_id, tag_id, source)
@@ -332,7 +332,7 @@ BEGIN
   IF v_class IS NOT NULL THEN
     INSERT INTO public.tags AS existing (user_id, universe_id, name, color)
     VALUES (NULL, NEW.universe_id, v_class, '#e07a3a')
-    ON CONFLICT ON CONSTRAINT tags_universe_name_key
+    ON CONFLICT (universe_id, normalized_name)
     DO UPDATE SET name = existing.name
     RETURNING id INTO v_tag_id;
     INSERT INTO public.character_tags (user_id, universe_id, character_id, tag_id, source)
