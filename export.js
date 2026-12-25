@@ -103,7 +103,8 @@ function _slugify(text) {
 
 function _tagsForChar(c) {
   const map = charTagMap || {};
-  return (map[c._db_id] || []).map(id => (allTags || []).find(tg => tg.id === id)).filter(Boolean);
+  return (map[c._db_id] || []).map(id => (allTags || []).find(tg => tg.id === id))
+    .filter(Boolean).map(tg => ({ ...tg, name: characterTagLabel(tg) }));
 }
 
 function _tagsForDoc(d) {

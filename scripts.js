@@ -15,12 +15,13 @@ let state            = null;
 let allTags          = [];
 let activeTagFilters = [];
 let charTagMap       = {};
+let manualCharTagMap = {};
 let followedChars    = {};
 let filterFollowed   = false;
 let charSecrets = {}; 
 let currentSecretDraft = '';
 
-const APP_VERSION = '2026.12.24.10';
+const APP_VERSION = '2026.12.24.11';
 const USER_VISIT_TOUCH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const APP_VERSION_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 let userVisitTouchPromise = null;
@@ -256,6 +257,8 @@ async function saveCharToDB() {
       _owner_id: followedChars[editingId]._owner_id || null,
     };
   }
+  await loadTagsFromDB();
+  renderList();
   setSaveIndicator('saved', t('save_saved'));
   showToast(t('toast_char_saved'));
 }
@@ -264,22 +267,15 @@ async function deleteCharFromDB(id) {
   const src = chars[id] || followedChars[id];
   const name = src?.name || '';
   if (!confirm(ti('confirm_delete_char', { name }))) return;
-  const tagIds         = charTagMap[id] || [];
   const illustrationUrl = src?.illustration_url || '';
   const { error } = await sb.from('characters').delete().eq('id', id).eq('universe_id', currentUniverse.id);
   if (error) { showToast(t('toast_char_deleted_error')); return; }
   delete chars[id];
   delete followedChars[id];
   delete charTagMap[id];
+  delete manualCharTagMap[id];
   if (illustrationUrl) await deleteStorageFile(illustrationUrl);
-  for (const tagId of tagIds) {
-    const { count } = await sb.from('character_tags')
-      .select('*', { count:'exact', head:true }).eq('tag_id', tagId).eq('user_id', currentUser.id);
-    if (count === 0) {
-      await sb.from('tags').delete().eq('id', tagId);
-      allTags = allTags.filter(tg => tg.id !== tagId);
-    }
-  }
+  await loadTagsFromDB();
   renderList();
 }
 
@@ -289,14 +285,19 @@ async function deleteCharFromDB(id) {
 
 async function loadTagsFromDB() {
   const { data: tags } = await sb.from('tags')
-    .select('*').eq('user_id', currentUser.id).eq('universe_id', currentUniverse.id).order('name');
+    .select('*').eq('universe_id', currentUniverse.id).order('name');
   allTags = tags || [];
   const { data: charTags } = await sb.from('character_tags')
-    .select('character_id, tag_id').eq('user_id', currentUser.id).eq('universe_id', currentUniverse.id);
+    .select('character_id, tag_id, source').eq('universe_id', currentUniverse.id);
   charTagMap = {};
-  (charTags || []).forEach(({ character_id, tag_id }) => {
+  manualCharTagMap = {};
+  (charTags || []).forEach(({ character_id, tag_id, source }) => {
     if (!charTagMap[character_id]) charTagMap[character_id] = [];
-    charTagMap[character_id].push(tag_id);
+    if (!charTagMap[character_id].includes(tag_id)) charTagMap[character_id].push(tag_id);
+    if (source === 'manual') {
+      if (!manualCharTagMap[character_id]) manualCharTagMap[character_id] = [];
+      if (!manualCharTagMap[character_id].includes(tag_id)) manualCharTagMap[character_id].push(tag_id);
+    }
   });
 }
 
@@ -1468,13 +1469,13 @@ function cardHTML(id, c, isFollowed = false) {
   // Le corps de la carte est délégué à game-system.js
   const body     = renderCharCardBody(c);
   const cardTags = _buildTagChips(id, charTagMap);
-  const tagBtn = `
+  const tagBtn = isUniverseGM() ? `
         <button class="icon-btn" onclick="event.stopPropagation();editCharTags('${id}')"
           title="${t('card_manage_tags')}">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
             <path d="M1 4h14M1 8h10M1 12h6"/>
           </svg>
-        </button>`;
+        </button>` : '';
 
   if (isFollowed) {
     const canAdminEdit = isUniverseGM();
@@ -1545,7 +1546,7 @@ function _buildTagChips(id, tagMap) {
   return (tagMap[id] || []).map(tid => {
     const tg = allTags.find(x => x.id === tid);
     return tg
-      ? `<span class="tag-chip" style="background:${tg.color}22;color:${tg.color};border:1px solid ${tg.color}44">${esc(tg.name)}</span>`
+      ? `<span class="tag-chip" style="background:${tg.color}22;color:${tg.color};border:1px solid ${tg.color}44">${esc(characterTagLabel(tg))}</span>`
       : '';
   }).join('');
 }
@@ -2004,19 +2005,6 @@ function navigateToCampaign(id) {
   if (!id || !campaigns[id]) return false;
   showCampaignDetail(id);
   return true;
-}
-
-/**
- * Appelle cleanup_orphan_char_tags ou cleanup_orphan_doc_tags.
- * À appeler après un désabonnement ou la suppression d'un tag local.
- */
-async function cleanupOrphanTags(type) {
-  try {
-    const fn = type === 'doc' ? 'cleanup_orphan_doc_tags' : 'cleanup_orphan_char_tags';
-    await sb.rpc(fn, { p_user_id: currentUser.id });
-  } catch (err) {
-    console.warn('cleanupOrphanTags: non-fatal error', err);
-  }
 }
 
 // ── Boot ──────────────────────────────────────────────────────

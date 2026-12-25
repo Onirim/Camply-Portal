@@ -335,7 +335,7 @@ function _restoreConfirmBtn() {
 
 function _removeFromLocalStores(type, itemId) {
   if (type === 'char') {
-    delete chars[itemId]; delete charTagMap[itemId];
+    delete chars[itemId]; delete charTagMap[itemId]; delete manualCharTagMap[itemId];
   } else if (type === 'chr') {
     delete chronicles[itemId]; delete chrEntries[itemId];
   } else if (type === 'doc') {

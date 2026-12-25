@@ -47,10 +47,10 @@ async function loadDocumentsFromDB() {
 }
 
 async function loadDocTagsFromDB() {
-  const { data: tags } = await sb.from('doc_tags').select('*').eq('user_id', currentUser.id).eq('universe_id', currentUniverse.id).order('name');
+  const { data: tags } = await sb.from('doc_tags').select('*').eq('universe_id', currentUniverse.id).order('name');
   allDocTags = tags || [];
   const { data: docTags } = await sb.from('document_tags')
-    .select('document_id, tag_id').eq('user_id', currentUser.id).eq('universe_id', currentUniverse.id);
+    .select('document_id, tag_id').eq('universe_id', currentUniverse.id);
   docTagMap = {};
   (docTags || []).forEach(({ document_id, tag_id }) => {
     if (!docTagMap[document_id]) docTagMap[document_id] = [];
@@ -118,19 +118,10 @@ async function deleteDocumentFromDB(id) {
   const illustrationUrl = src?.illustration_url || '';
   const { error } = await sb.from('documents').delete().eq('id', id).eq('universe_id', currentUniverse.id);
   if (error) { showToast(t('toast_doc_delete_error')); return; }
-  const tagIds = docTagMap[id] || [];
   delete documents[id];
   delete followedDocuments[id];
   delete docTagMap[id];
   if (illustrationUrl) await deleteStorageFile(illustrationUrl);
-  for (const tagId of tagIds) {
-    const { count } = await sb.from('document_tags')
-      .select('*', { count:'exact', head:true }).eq('tag_id', tagId).eq('user_id', currentUser.id);
-    if (count === 0) {
-      await sb.from('doc_tags').delete().eq('id', tagId);
-      allDocTags = allDocTags.filter(tg => tg.id !== tagId);
-    }
-  }
   renderDocumentsList();
   showView('documents');
 }
@@ -211,10 +202,10 @@ function docCardHTML(id, d, isFollowed) {
     const tg = allDocTags.find(x => x.id === tid);
     return tg ? `<span class="tag-chip" style="background:${tg.color}22;color:${tg.color};border:1px solid ${tg.color}44">${esc(tg.name)}</span>` : '';
   }).join('');
-  const tagBtn = `
+  const tagBtn = isUniverseGM() ? `
         <button class="icon-btn" onclick="event.stopPropagation();editDocTags('${id}')" title="${t('card_manage_tags')}">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 4h14M1 8h10M1 12h6"/></svg>
-        </button>`;
+        </button>` : '';
 
   if (isFollowed) {
     const unreadDot = unreadMarkers.cardDotHTML(unreadMarkers.isDocumentUnread(id, false));
@@ -564,14 +555,14 @@ async function removeDocIllustration() {
 
 // ══════════════════════════════════════════════════════════════
 // TAGS — Modale de gestion (carte document, au survol)
-// Gère indifféremment mes documents et ceux des autres membres :
-// un tag est une organisation personnelle, pas liée à la propriété
-// de l'objet tagué.
+// Les tags de documents sont partagés dans l'univers et ne sont gérés
+// que par son propriétaire ou ses MJ.
 // ══════════════════════════════════════════════════════════════
 
 let editingTagDocId = null;
 
 function editDocTags(docId) {
+  if (!isUniverseGM()) return;
   editingTagDocId = docId;
   const d = documents[docId] || followedDocuments[docId];
   const tags = (docTagMap[docId] || [])
@@ -600,15 +591,13 @@ function renderDocTagChips(docId, tags) {
 }
 
 async function removeDocTag(docId, tagId) {
-  docTagMap[docId] = (docTagMap[docId] || []).filter(id => id !== tagId);
-  await sb.from('document_tags')
+  if (!isUniverseGM()) return;
+  const { error } = await sb.from('document_tags')
     .delete()
-    .eq('user_id', currentUser.id)
     .eq('document_id', docId)
     .eq('tag_id', tagId)
     .eq('universe_id', currentUniverse.id);
-
-  await cleanupOrphanTags('doc');
+  if (error) { showToast(t('toast_tag_add_error')); return; }
   await loadDocTagsFromDB();
 
   renderDocTagChips(docId);
@@ -616,24 +605,34 @@ async function removeDocTag(docId, tagId) {
 }
 
 async function addDocTag(name) {
+  if (!isUniverseGM()) return;
   name = name.trim();
   if (!name || !editingTagDocId) return;
   let tg = allDocTags.find(x => x.name.toLowerCase() === name.toLowerCase());
   if (!tg) {
     const color = randomTagColor();
     const { data, error } = await sb.from('doc_tags')
-      .insert({ user_id: currentUser.id, universe_id: currentUniverse.id, name, color }).select().single();
-    if (error) { showToast(t('toast_tag_error')); return; }
-    tg = data;
-    allDocTags.push(tg);
-    allDocTags.sort((a, b) => a.name.localeCompare(b.name));
+      .insert({ universe_id: currentUniverse.id, name, color }).select().single();
+    if (error) {
+      const { data: existing } = await sb.from('doc_tags').select('*')
+        .eq('universe_id', currentUniverse.id)
+        .eq('normalized_name', name.toLowerCase())
+        .maybeSingle();
+      if (!existing) { showToast(t('toast_tag_error')); return; }
+      tg = existing;
+    } else {
+      tg = data;
+      allDocTags.push(tg);
+      allDocTags.sort((a, b) => a.name.localeCompare(b.name));
+    }
   }
   const docId = editingTagDocId;
   if (!(docTagMap[docId] || []).includes(tg.id)) {
-    if (!docTagMap[docId]) docTagMap[docId] = [];
-    docTagMap[docId].push(tg.id);
-    await sb.from('document_tags')
-      .insert({ user_id: currentUser.id, document_id: docId, tag_id: tg.id, universe_id: currentUniverse.id });
+    const { error } = await sb.from('document_tags').insert({
+      document_id: docId, tag_id: tg.id, universe_id: currentUniverse.id
+    });
+    if (error) { showToast(t('toast_tag_add_error')); return; }
+    await loadDocTagsFromDB();
     renderDocTagChips(docId);
     renderDocumentsList();
   }
@@ -642,6 +641,7 @@ async function addDocTag(name) {
 }
 
 function onDocTagInput(val) {
+  if (!isUniverseGM() || !editingTagDocId) return;
   const ac = document.getElementById('doc-tag-autocomplete');
   ac.onclick = e => {
     const item = e.target.closest('[data-create-tag]');
@@ -668,18 +668,17 @@ function onDocTagInput(val) {
 }
 
 async function selectDocTag(tagId) {
+  if (!isUniverseGM()) return;
   const tg = allDocTags.find(x => x.id === tagId);
   if (!tg || !editingTagDocId) return;
   const docId = editingTagDocId;
   if (!(docTagMap[docId] || []).includes(tg.id)) {
-    if (!docTagMap[docId]) docTagMap[docId] = [];
-    docTagMap[docId].push(tg.id);
     const { error } = await sb.from('document_tags')
-      .insert({ user_id: currentUser.id, document_id: docId, tag_id: tg.id, universe_id: currentUniverse.id });
+      .insert({ document_id: docId, tag_id: tg.id, universe_id: currentUniverse.id });
     if (error) {
-      docTagMap[docId] = docTagMap[docId].filter(id => id !== tg.id);
       showToast(t('toast_tag_add_error')); return;
     }
+    await loadDocTagsFromDB();
     renderDocTagChips(docId);
     renderDocumentsList();
   }
@@ -688,6 +687,7 @@ async function selectDocTag(tagId) {
 }
 
 function onDocTagKeydown(e) {
+  if (!isUniverseGM()) return;
   if (e.key === 'Enter' || e.key === ',') {
     e.preventDefault();
     const ac = document.getElementById('doc-tag-autocomplete');
