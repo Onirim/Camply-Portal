@@ -76,10 +76,18 @@
 }
 .assistant-message-user { align-self: flex-end; border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
 .assistant-message-assistant { align-self: flex-start; }
+.assistant-message-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 5px; }
 .assistant-message-label {
-  margin-bottom: 5px; color: var(--text3); font-family: var(--font-display);
+  margin: 0; color: var(--text3); font-family: var(--font-display);
   font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase;
 }
+.assistant-copy-btn {
+  flex: 0 0 auto; padding: 3px 7px; border: 1px solid var(--border); border-radius: 4px;
+  background: transparent; color: var(--text3); font: inherit; font-size: 10px;
+  cursor: pointer; transition: border-color 0.15s, color 0.15s;
+}
+.assistant-copy-btn:hover, .assistant-copy-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+.assistant-copy-btn.is-copied { color: var(--accent); }
 .assistant-message-body { overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; }
 .assistant-message-body > :first-child { margin-top: 0; }
 .assistant-message-body > :last-child { margin-bottom: 0; }

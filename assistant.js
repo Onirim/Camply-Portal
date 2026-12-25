@@ -346,14 +346,27 @@ const assistant = (() => {
     state.conversation.forEach(message => {
       const row = document.createElement('article');
       row.className = 'assistant-message assistant-message-' + message.role;
+      const header = document.createElement('div');
+      header.className = 'assistant-message-header';
       const label = document.createElement('div');
       label.className = 'assistant-message-label';
       label.textContent = message.role === 'user' ? t('assistant_you') : t('assistant_name');
+      header.appendChild(label);
+
+      if (message.role === 'assistant') {
+        const copyButton = document.createElement('button');
+        copyButton.type = 'button';
+        copyButton.className = 'assistant-copy-btn';
+        copyButton.textContent = t('assistant_copy_markdown');
+        copyButton.addEventListener('click', () => copyAssistantMarkdown(message.content, copyButton));
+        header.appendChild(copyButton);
+      }
+
       const body = document.createElement('div');
       body.className = 'assistant-message-body';
       if (message.role === 'assistant') body.replaceChildren(renderAssistantMarkdown(message.content));
       else body.textContent = message.content;
-      row.append(label, body);
+      row.append(header, body);
 
       if (message.truncated) {
         const notice = document.createElement('div');
@@ -388,6 +401,21 @@ const assistant = (() => {
       container.scrollTop += latestRect.top - contentTop;
     } else {
       container.scrollTop = container.scrollHeight;
+    }
+  }
+
+  async function copyAssistantMarkdown(markdown, button) {
+    try {
+      await navigator.clipboard.writeText(String(markdown || ''));
+      button.textContent = t('assistant_markdown_copied');
+      button.classList.add('is-copied');
+      window.setTimeout(() => {
+        if (!button.isConnected) return;
+        button.textContent = t('assistant_copy_markdown');
+        button.classList.remove('is-copied');
+      }, 1800);
+    } catch (error) {
+      if (typeof showToast === 'function') showToast(t('assistant_copy_failed'));
     }
   }
 
