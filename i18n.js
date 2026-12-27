@@ -382,6 +382,10 @@ const TRANSLATIONS = {
     doc_editor_public:         'Partage public',
     doc_editor_write_share:    'Partage en écriture',
     doc_editor_write_share_help:'Les abonnés peuvent éditer',
+    doc_editor_ai_context:     'Contexte de l’assistant IA',
+    doc_editor_ai_context_toggle: 'Inclure dans l’assistant IA',
+    doc_ai_context_enabled_hint: 'Ce document peut servir de source à l’assistant IA.',
+    doc_ai_context_disabled_hint: 'Ce document sera ignoré par l’assistant IA.',
     doc_editor_content_ph:     'Rédigez votre document en Markdown…',
     doc_editor_mobile_edit:    '✏️ Éditer',
     doc_editor_mobile_preview: '👁 Aperçu',
@@ -928,6 +932,10 @@ const TRANSLATIONS = {
     doc_editor_public:         'Public sharing',
     doc_editor_write_share:    'Write sharing',
     doc_editor_write_share_help:'Followers can edit',
+    doc_editor_ai_context:     'AI assistant context',
+    doc_editor_ai_context_toggle: 'Include in AI assistant',
+    doc_ai_context_enabled_hint: 'The assistant can use this document as a source.',
+    doc_ai_context_disabled_hint: 'The assistant will ignore this document.',
     doc_editor_content_ph:     'Write your document in Markdown…',
     doc_editor_mobile_edit:    '✏️ Edit',
     doc_editor_mobile_preview: '👁 Preview',
@@ -1160,6 +1168,7 @@ function applyTranslations() {
   // Ré-applique les libellés personnalisés des blocs de fiche
   // (écrasés ci-dessus par leur défaut i18n via [data-i18n]).
   if (typeof applyCharBlockConfig === 'function') applyCharBlockConfig();
+  if (typeof updateDocAIContextHint === 'function') updateDocAIContextHint();
 }
 
 document.addEventListener('DOMContentLoaded', () => {

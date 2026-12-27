@@ -128,6 +128,7 @@ const assistant = (() => {
     });
 
     (model.allDocs || []).forEach(doc => {
+      if (doc.ai_context_enabled === false) return;
       addChunks(chunks, 'Document : ' + (doc.title || t('search_untitled')), 'document', doc.content || '');
     });
 

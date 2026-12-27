@@ -22,7 +22,7 @@ let filterFollowedDocs  = false;
 async function loadDocumentsFromDB() {
   const { data, error } = await sb
     .from('documents')
-    .select('id, title, content, is_public, allow_write_share, user_id, illustration_url, illustration_position, updated_at')
+    .select('id, title, content, is_public, allow_write_share, ai_context_enabled, user_id, illustration_url, illustration_position, updated_at')
     .eq('universe_id', currentUniverse.id)
     .order('updated_at', { ascending: false });
   if (error) { console.error('Erreur chargement documents:', error); return; }
@@ -91,6 +91,7 @@ async function saveDocumentToDB() {
     payload.allow_write_share = docState.allow_write_share || false;
     if (targetId && !isUUID) payload.id = targetId;
   }
+  if (isUniverseGM()) payload.ai_context_enabled = docState.ai_context_enabled !== false;
 
   let result;
   if (isUUID) {
@@ -266,7 +267,7 @@ function newDocument() {
   if (docIllusStaging) { discardStagedIllustration('character-illustrations', docIllusStaging); docIllusStaging = null; }
   editingDocId = null;
   editingDocIsFollowed = false;
-  docState = { title:'', content:'', is_public:false, allow_write_share:false,
+  docState = { title:'', content:'', is_public:false, allow_write_share:false, ai_context_enabled:true,
                illustration_url:'', illustration_position:0 };
   showView('doc-editor');
   populateDocEditor();
@@ -293,6 +294,14 @@ function populateDocEditor() {
     writeShare.checked = docState.allow_write_share || false;
     writeShare.disabled = editingDocIsFollowed || !pub.checked;
   }
+  const aiContextRow = document.getElementById('doc-ai-context-row');
+  const aiContext = document.getElementById('doc-f-ai-context');
+  if (aiContextRow && aiContext) {
+    aiContextRow.style.display = isUniverseGM() ? '' : 'none';
+    aiContext.checked = docState.ai_context_enabled !== false;
+    aiContext.disabled = !isUniverseGM();
+    updateDocAIContextHint();
+  }
   document.getElementById('doc-public-label').textContent =
     pub.checked ? t('share_code_active_doc') : t('share_code_inactive_doc');
   setDocIllusPreview(docState.illustration_url || '', docState.illustration_position || 0);
@@ -311,7 +320,20 @@ function updateDocForm() {
   }
   document.getElementById('doc-public-label').textContent =
     docState.is_public ? t('share_code_active_doc') : t('share_code_inactive_doc');
+  if (isUniverseGM()) {
+    const aiContext = document.getElementById('doc-f-ai-context');
+    if (aiContext) docState.ai_context_enabled = aiContext.checked;
+  }
+  updateDocAIContextHint();
   updateDocPreview();
+}
+
+function updateDocAIContextHint() {
+  const checkbox = document.getElementById('doc-f-ai-context');
+  const hint = document.getElementById('doc-ai-context-hint');
+  if (hint && checkbox) {
+    hint.textContent = t(checkbox.checked ? 'doc_ai_context_enabled_hint' : 'doc_ai_context_disabled_hint');
+  }
 }
 
 function updateDocPreview() {
