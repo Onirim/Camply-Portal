@@ -143,6 +143,11 @@ function renderCharSheet(data) {
     ? `<span class="card-race-tag">${esc(data.race)}</span>` : '';
   const classTag = data.class && blockVisible('class')
     ? `<span class="card-class-tag">${esc(data.class)}</span>` : '';
+  const characterType = data.character_type === 'npc' ? 'npc' : 'pc';
+  const characterTypeLabel = characterType === 'npc'
+    ? t('character_type_pnj')
+    : t('character_type_pj');
+  const characterTypeTag = `<span class="card-character-type ${characterType}">${characterTypeLabel}</span>`;
 
   // Niveau masqué si 0, null, ou si bloc désactivé
   const lvlBadge = data.level !== undefined && data.level !== 0 && data.level !== null && blockVisible('level')
@@ -153,6 +158,7 @@ function renderCharSheet(data) {
       <div class="preview-name">${esc(data.name) || '—'}</div>
       ${data.subtitle && blockVisible('subtitle') ? `<div class="preview-sub">${esc(data.subtitle)}</div>` : ''}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+        ${characterTypeTag}
         ${raceTag}
         ${classTag}
         ${lvlBadge}
