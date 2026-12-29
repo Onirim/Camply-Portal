@@ -90,7 +90,29 @@ const assistant = (() => {
     }
   }
 
-  function buildCorpus(model, selectedCampaign) {
+  async function loadAccessibleCharacterSecrets(characters) {
+    const characterIds = [...new Set((characters || [])
+      .map(character => character?._db_id || character?.id)
+      .filter(Boolean))];
+    if (!characterIds.length) return {};
+
+    // Les mêmes filtres que loadCharSecret, complétés par la RLS, garantissent
+    // que seuls les secrets lisibles par l'utilisateur connecté sont retournés.
+    const { data, error } = await sb
+      .from('character_secrets')
+      .select('character_id, content')
+      .eq('universe_id', currentUniverse.id)
+      .eq('user_id', currentUser.id)
+      .in('character_id', characterIds);
+    if (error) throw new Error(error.message || t('assistant_context_unavailable'));
+
+    return (data || []).reduce((secrets, row) => {
+      if (row.content) secrets[row.character_id] = row.content;
+      return secrets;
+    }, {});
+  }
+
+  function buildCorpus(model, selectedCampaign, accessibleSecrets = {}) {
     const chunks = [];
     addChunks(chunks, 'Univers : ' + (currentUniverse?.name || ''), 'universe', currentUniverse?.description || '');
     if (selectedCampaign) {
@@ -103,14 +125,20 @@ const assistant = (() => {
     }
 
     (model.allChars || []).forEach(character => {
+      const characterId = character?._db_id || character?.id;
+      const secret = characterId ? accessibleSecrets[characterId] : '';
       const fields = {};
       Object.entries(character || {}).forEach(([key, value]) => {
         if (key.startsWith('_') || [
           'id', 'user_id', 'universe_id', 'is_public', 'share_code',
           'illustration_url', 'illustration_position', 'created_at', 'updated_at',
+          'secret',
         ].includes(key)) return;
         if (value !== null && value !== undefined && value !== '') fields[key] = value;
       });
+      // Ne jamais reprendre un secret brut de la fiche : seul le secret
+      // chargé avec les droits de l'utilisateur est ajouté ici.
+      if (secret) fields.secret = secret;
       addChunks(chunks, 'Personnage : ' + (character.name || t('search_untitled')), 'character', textValue(fields));
     });
 
@@ -539,7 +567,9 @@ const assistant = (() => {
       }
       const modelData = await _gatherExportModel(exportContext);
       if (requestGeneration !== state.generation) return;
-      const corpus = buildCorpus(modelData, campaign);
+      const accessibleSecrets = await loadAccessibleCharacterSecrets(modelData.allChars);
+      if (requestGeneration !== state.generation) return;
+      const corpus = buildCorpus(modelData, campaign, accessibleSecrets);
       const recentQuestions = state.conversation
         .filter(item => item.role === 'user')
         .slice(-4, -1)
