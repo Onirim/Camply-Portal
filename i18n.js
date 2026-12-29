@@ -382,6 +382,10 @@ const TRANSLATIONS = {
     doc_editor_public:         'Partage public',
     doc_editor_write_share:    'Partage en écriture',
     doc_editor_write_share_help:'Les abonnés peuvent éditer',
+    doc_editor_ai_context:     'Contexte de l’assistant IA',
+    doc_editor_ai_context_toggle: 'Inclure dans l’assistant IA',
+    doc_ai_context_enabled_hint: 'Ce document peut servir de source à l’assistant IA.',
+    doc_ai_context_disabled_hint: 'Ce document sera ignoré par l’assistant IA.',
     doc_editor_content_ph:     'Rédigez votre document en Markdown…',
     doc_editor_mobile_edit:    '✏️ Éditer',
     doc_editor_mobile_preview: '👁 Aperçu',
@@ -448,6 +452,13 @@ const TRANSLATIONS = {
     map_area_description_placeholder: 'Notes sur cette aire…',
     map_area_fill_color:     'Remplissage',
     map_area_stroke_color:   'Bordure',
+    map_area_stroke_style:   'Type de bordure',
+    map_area_stroke_invisible: 'Invisible',
+    map_area_stroke_dotted:  'Pointillé',
+    map_area_stroke_dashed:  'En tirets',
+    map_area_stroke_solid:   'Trait continu',
+    map_area_color_black:    'Noir',
+    map_area_color_white:    'Blanc',
     map_area_existing_color: 'Couleur actuelle',
     map_area_select_colors:  'Choisissez une couleur de remplissage et une couleur de bordure.',
     map_area_opacity:        'Opacité du remplissage',
@@ -921,6 +932,10 @@ const TRANSLATIONS = {
     doc_editor_public:         'Public sharing',
     doc_editor_write_share:    'Write sharing',
     doc_editor_write_share_help:'Followers can edit',
+    doc_editor_ai_context:     'AI assistant context',
+    doc_editor_ai_context_toggle: 'Include in AI assistant',
+    doc_ai_context_enabled_hint: 'The assistant can use this document as a source.',
+    doc_ai_context_disabled_hint: 'The assistant will ignore this document.',
     doc_editor_content_ph:     'Write your document in Markdown…',
     doc_editor_mobile_edit:    '✏️ Edit',
     doc_editor_mobile_preview: '👁 Preview',
@@ -987,6 +1002,13 @@ const TRANSLATIONS = {
     map_area_description_placeholder: 'Notes about this area…',
     map_area_fill_color:     'Fill',
     map_area_stroke_color:   'Border',
+    map_area_stroke_style:   'Border style',
+    map_area_stroke_invisible: 'Invisible',
+    map_area_stroke_dotted:  'Dotted',
+    map_area_stroke_dashed:  'Dashed',
+    map_area_stroke_solid:   'Solid line',
+    map_area_color_black:    'Black',
+    map_area_color_white:    'White',
     map_area_existing_color: 'Current color',
     map_area_select_colors:  'Choose a fill color and a border color.',
     map_area_opacity:        'Fill opacity',
@@ -1146,6 +1168,7 @@ function applyTranslations() {
   // Ré-applique les libellés personnalisés des blocs de fiche
   // (écrasés ci-dessus par leur défaut i18n via [data-i18n]).
   if (typeof applyCharBlockConfig === 'function') applyCharBlockConfig();
+  if (typeof updateDocAIContextHint === 'function') updateDocAIContextHint();
 }
 
 document.addEventListener('DOMContentLoaded', () => {

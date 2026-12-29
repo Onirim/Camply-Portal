@@ -279,6 +279,11 @@ function _getLegendColors() {
   return (MAP_CONFIG.markerColors || []).filter(c => (labels[c] || '').trim());
 }
 
+// Les aires ont leur propre palette, indépendante des libellés de marqueurs.
+function _getMapAreaColors() {
+  return [...new Set([...(MAP_CONFIG.markerColors || []), '#000000', '#ffffff'])];
+}
+
 function toggleMapColorFilter(color) {
   const hidden = _getHiddenColorsSet();
   if (hidden.has(color)) hidden.delete(color);
@@ -1057,7 +1062,7 @@ async function deleteMapMarker(id) {
 // DB — AIRES
 // ══════════════════════════════════════════════════════════════
 
-const MAP_AREA_SELECT = 'id, user_id, universe_id, map_key, map_layer_id, name, description, points, fill_color, stroke_color, fill_opacity, linked_type, linked_id, created_at, updated_at';
+const MAP_AREA_SELECT = 'id, user_id, universe_id, map_key, map_layer_id, name, description, points, fill_color, stroke_color, stroke_style, fill_opacity, linked_type, linked_id, created_at, updated_at';
 
 async function loadMapAreasFromDB() {
   if (!currentUser) return;
@@ -1488,6 +1493,24 @@ function _mapAreaColor(value, fallback) {
   return /^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : fallback;
 }
 
+function _normalizeMapAreaStrokeStyle(value) {
+  return ['none', 'dotted', 'dashed', 'solid'].includes(value) ? value : 'solid';
+}
+
+function _setMapAreaStroke(path, color, style) {
+  const normalizedStyle = _normalizeMapAreaStrokeStyle(style);
+  path.setAttribute('stroke', normalizedStyle === 'none' ? 'none' : color);
+  path.setAttribute('stroke-width', '2.5');
+  path.removeAttribute('stroke-dasharray');
+  path.removeAttribute('stroke-linecap');
+  if (normalizedStyle === 'dotted') {
+    path.setAttribute('stroke-dasharray', '0 6');
+    path.setAttribute('stroke-linecap', 'round');
+  } else if (normalizedStyle === 'dashed') {
+    path.setAttribute('stroke-dasharray', '8 5');
+  }
+}
+
 function _mapAreaOpacity(value, fallback = 0.25) {
   const n = Number(value);
   return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
@@ -1530,6 +1553,9 @@ function _renderMapAreas() {
     const editing = mapAreaModalCtx?.mode === 'edit' && mapAreaModalCtx.id === area.id;
     const fillColor = _mapAreaColor(editing ? mapAreaModalColors.fill : area.fill_color, '#4c8bf5');
     const strokeColor = _mapAreaColor(editing ? mapAreaModalColors.stroke : area.stroke_color, '#cfe2ff');
+    const strokeStyle = editing
+      ? document.getElementById('map-area-stroke-style')?.value
+      : area.stroke_style;
     const fillOpacity = editing
       ? _mapAreaOpacity(Number(document.getElementById('map-area-opacity')?.value) / 100)
       : _mapAreaOpacity(area.fill_opacity);
@@ -1537,8 +1563,7 @@ function _renderMapAreas() {
     path.setAttribute('d', _mapAreaSvgPath(area.points));
     path.setAttribute('fill', fillColor);
     path.setAttribute('fill-opacity', String(fillOpacity));
-    path.setAttribute('stroke', strokeColor);
-    path.setAttribute('stroke-width', '2.5');
+    _setMapAreaStroke(path, strokeColor, strokeStyle);
     path.setAttribute('stroke-linejoin', 'round');
     path.setAttribute('vector-effect', 'non-scaling-stroke');
     path.setAttribute('class', 'map-area-shape');
@@ -1588,7 +1613,8 @@ function _renderMapAreas() {
     if (mapAreaModalCtx?.mode === 'add') {
       path.setAttribute('fill', _mapAreaColor(mapAreaModalColors.fill, '#4c8bf5'));
       path.setAttribute('fill-opacity', String(_mapAreaOpacity(Number(document.getElementById('map-area-opacity')?.value) / 100)));
-      path.setAttribute('stroke', _mapAreaColor(mapAreaModalColors.stroke, '#cfe2ff'));
+      _setMapAreaStroke(path, _mapAreaColor(mapAreaModalColors.stroke, '#cfe2ff'),
+        document.getElementById('map-area-stroke-style')?.value);
     } else {
       path.setAttribute('fill', '#4c8bf5');
       path.setAttribute('fill-opacity', '0.2');
@@ -1686,13 +1712,14 @@ function openMapAreaModal(mode, areaId = null) {
   if (mode === 'add' && !_validMapAreaPoints(mapAreaDraftPoints)) return;
   mapAreaModalCtx = { mode, id: areaId };
   const area = mode === 'edit' ? _findMapAreaContext(areaId)?.area : null;
-  const allowedColors = _getLegendColors();
-  const fillDefault = area?.fill_color || allowedColors[0] || null;
-  const strokeDefault = area?.stroke_color || allowedColors[1] || allowedColors[0] || null;
+  const areaColors = _getMapAreaColors();
+  const fillDefault = area?.fill_color || areaColors[0] || null;
+  const strokeDefault = area?.stroke_color || areaColors[1] || areaColors[0] || null;
   mapAreaModalColors = { fill: fillDefault, stroke: strokeDefault };
   document.getElementById('map-area-modal-title').textContent = t(mode === 'add' ? 'map_area_modal_new' : 'map_area_modal_edit');
   document.getElementById('map-area-name').value = area?.name || '';
   document.getElementById('map-area-description').value = area?.description || '';
+  document.getElementById('map-area-stroke-style').value = _normalizeMapAreaStrokeStyle(area?.stroke_style);
   _renderMapAreaColorSwatches('fill', fillDefault);
   _renderMapAreaColorSwatches('stroke', strokeDefault);
   document.getElementById('map-area-opacity').value = String(Math.round(_mapAreaOpacity(area?.fill_opacity) * 100));
@@ -1715,19 +1742,22 @@ function _renderMapAreaColorSwatches(kind, currentColor) {
   const container = document.getElementById(`map-area-${kind}-swatches`);
   if (!container) return;
   const labels = _getCurrentColorLabels();
-  const allowedColors = _getLegendColors();
-  const colors = [...allowedColors];
+  const areaColors = _getMapAreaColors();
+  const colors = [...areaColors];
   if (_mapAreaColor(currentColor, '') && !colors.includes(currentColor)) colors.push(currentColor);
-  const selectedColor = colors.includes(currentColor) ? currentColor : (allowedColors[0] || null);
+  const selectedColor = colors.includes(currentColor) ? currentColor : (areaColors[0] || null);
   mapAreaModalColors[kind] = selectedColor;
   if (!colors.length) {
     container.innerHTML = `<div class="map-modal-no-colors">${t('map_modal_no_colors')}</div>`;
     return;
   }
   container.innerHTML = colors.map(color => {
-    const isExistingCustom = !allowedColors.includes(color);
-    const label = labels[color] || (isExistingCustom ? t('map_area_existing_color') : color);
-    return `<button type="button" class="map-color-swatch map-area-color-swatch${color === selectedColor ? ' selected' : ''}"
+    const isExistingCustom = !areaColors.includes(color);
+    const extraColorLabel = color.toLowerCase() === '#000000' ? t('map_area_color_black')
+      : color.toLowerCase() === '#ffffff' ? t('map_area_color_white') : '';
+    const label = labels[color] || extraColorLabel || (isExistingCustom ? t('map_area_existing_color') : color);
+    const lightClass = color.toLowerCase() === '#ffffff' ? ' light' : '';
+    return `<button type="button" class="map-color-swatch map-area-color-swatch${lightClass}${color === selectedColor ? ' selected' : ''}"
       style="background:${_mapAreaColor(color, '#777')}" title="${esc(label)}"
       aria-label="${esc(label)}" aria-pressed="${color === selectedColor}"
       onclick="selectMapAreaColor('${kind}','${color}',this)"></button>`;
@@ -1787,6 +1817,7 @@ async function submitMapAreaModal() {
     description,
     fill_color: _mapAreaColor(mapAreaModalColors.fill, '#4c8bf5'),
     stroke_color: _mapAreaColor(mapAreaModalColors.stroke, '#cfe2ff'),
+    stroke_style: _normalizeMapAreaStrokeStyle(document.getElementById('map-area-stroke-style').value),
     fill_opacity: _mapAreaOpacity(Number(document.getElementById('map-area-opacity').value) / 100),
     linked_type: document.getElementById('map-area-link-type').value || null,
     linked_id: document.getElementById('map-area-link-id').value || null,

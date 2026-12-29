@@ -12,6 +12,22 @@ function randomTagColor() {
   return TAG_COLORS[Math.floor(Math.random() * TAG_COLORS.length)];
 }
 
+function characterTagLabel(tag) {
+  if (!tag) return '';
+  const key = String(tag.name || '').trim().toLowerCase();
+  if (key === 'pc') return t('character_type_pj');
+  if (key === 'npc') return t('character_type_pnj');
+  return tag.name || '';
+}
+
+function findCharacterTagByLabel(name) {
+  const query = String(name || '').trim().toLowerCase();
+  return allTags.find(tag =>
+    String(tag.name || '').trim().toLowerCase() === query
+    || characterTagLabel(tag).trim().toLowerCase() === query
+  );
+}
+
 // ══════════════════════════════════════════════════════════════
 // TAGS — Filtre roster
 // ══════════════════════════════════════════════════════════════
@@ -32,7 +48,7 @@ function renderRosterFilters() {
     const active = activeTagFilters.includes(tg.id);
     return `<button class="filter-tag ${active ? 'active' : ''}"
       style="background:${tg.color}18;color:${tg.color}"
-      onclick="toggleTagFilter('${tg.id}')">${esc(tg.name)}</button>`;
+      onclick="toggleTagFilter('${tg.id}')">${esc(characterTagLabel(tg))}</button>`;
   }).join('');
   clearBtn.style.display = (activeTagFilters.length || filterFollowed) ? 'inline-block' : 'none';
 }
@@ -60,14 +76,14 @@ function clearTagFilters() {
 
 // ══════════════════════════════════════════════════════════════
 // TAGS — Modale de gestion (carte personnage, au survol)
-// Gère indifféremment mes personnages et ceux des autres membres :
-// un tag est une organisation personnelle, pas liée à la propriété
-// de l'objet tagué.
+// Les tags manuels sont partagés dans l'univers et ne sont gérés que par
+// son propriétaire ou ses MJ.
 // ══════════════════════════════════════════════════════════════
 
 let editingTagCharId = null;
 
 function editCharTags(charId) {
+  if (!isUniverseGM()) return;
   editingTagCharId = charId;
   const c = chars[charId] || followedChars[charId];
   const tags = (charTagMap[charId] || [])
@@ -90,51 +106,55 @@ function renderCharTagChips(charId, tags) {
     .map(tid => allTags.find(x => x.id === tid)).filter(Boolean);
   container.innerHTML = list.map(tg => `
     <span class="tag-chip" style="background:${tg.color}22;color:${tg.color};border:1px solid ${tg.color}44">
-      ${esc(tg.name)}
-      <button class="tag-remove" onclick="removeCharTag('${charId}','${tg.id}')" tabindex="-1">×</button>
+      ${esc(characterTagLabel(tg))}
+      ${manualCharTagMap[charId]?.includes(tg.id) ? `<button class="tag-remove" onclick="removeCharTag('${charId}','${tg.id}')" tabindex="-1">×</button>` : ''}
     </span>`).join('');
 }
 
 async function removeCharTag(charId, tagId) {
-  // 1. Retire la liaison
-  charTagMap[charId] = (charTagMap[charId] || []).filter(id => id !== tagId);
-  await sb.from('character_tags')
+  if (!isUniverseGM() || !(manualCharTagMap[charId] || []).includes(tagId)) return;
+  const { error } = await sb.from('character_tags')
     .delete()
-    .eq('user_id', currentUser.id)
+    .eq('source', 'manual')
     .eq('character_id', charId)
     .eq('tag_id', tagId)
     .eq('universe_id', currentUniverse.id);
-
-  // 2. Purge côté serveur les tags devenus orphelins
-  await cleanupOrphanTags('char');
-
-  // 3. Recharge pour que allTags soit à jour
+  if (error) { showToast(t('toast_tag_add_error')); return; }
   await loadTagsFromDB();
-
   renderCharTagChips(charId);
   renderList();
 }
 
 async function addCharTag(name) {
+  if (!isUniverseGM()) return;
   name = name.trim();
   if (!name || !editingTagCharId) return;
-  let tg = allTags.find(x => x.name.toLowerCase() === name.toLowerCase());
+  let tg = findCharacterTagByLabel(name);
   if (!tg) {
     const color = randomTagColor();
     const { data, error } = await sb.from('tags')
-      .insert({ user_id: currentUser.id, universe_id: currentUniverse.id, name, color })
+      .insert({ universe_id: currentUniverse.id, name, color })
       .select().single();
-    if (error) { showToast(t('toast_tag_error')); return; }
-    tg = data;
-    allTags.push(tg);
-    allTags.sort((a, b) => a.name.localeCompare(b.name));
+    if (error) {
+      const { data: existing } = await sb.from('tags').select('*')
+        .eq('universe_id', currentUniverse.id)
+        .eq('normalized_name', name.toLowerCase())
+        .maybeSingle();
+      if (!existing) { showToast(t('toast_tag_error')); return; }
+      tg = existing;
+    } else {
+      tg = data;
+      allTags.push(tg);
+      allTags.sort((a, b) => a.name.localeCompare(b.name));
+    }
   }
   const charId = editingTagCharId;
-  if (!(charTagMap[charId] || []).includes(tg.id)) {
-    if (!charTagMap[charId]) charTagMap[charId] = [];
-    charTagMap[charId].push(tg.id);
-    await sb.from('character_tags')
-      .insert({ user_id: currentUser.id, character_id: charId, tag_id: tg.id, universe_id: currentUniverse.id });
+  if (!(manualCharTagMap[charId] || []).includes(tg.id)) {
+    const { error } = await sb.from('character_tags').insert({
+      character_id: charId, tag_id: tg.id, universe_id: currentUniverse.id, source: 'manual'
+    });
+    if (error) { showToast(t('toast_tag_add_error')); return; }
+    await loadTagsFromDB();
     renderCharTagChips(charId);
     renderRosterFilters();
     renderList();
@@ -144,21 +164,24 @@ async function addCharTag(name) {
 }
 
 function onCharTagInput(val) {
+  if (!isUniverseGM() || !editingTagCharId) return;
   const ac = document.getElementById('char-tag-autocomplete');
   ac.onclick = e => {
     const item = e.target.closest('[data-create-tag]');
     if (item) addCharTag(item.dataset.createTag);
   };
   const q = val.trim().toLowerCase();
-  const assigned = charTagMap[editingTagCharId] || [];
-  const filtered = allTags.filter(tg => !assigned.includes(tg.id) && (!q || tg.name.toLowerCase().includes(q)));
-  const exactMatch = allTags.find(tg => tg.name.toLowerCase() === q);
+  const assigned = manualCharTagMap[editingTagCharId] || [];
+  const filtered = allTags.filter(tg => !assigned.includes(tg.id) && (
+    !q || tg.name.toLowerCase().includes(q) || characterTagLabel(tg).toLowerCase().includes(q)
+  ));
+  const exactMatch = findCharacterTagByLabel(q);
   const showCreate = q && !exactMatch;
   if (!filtered.length && !showCreate) { ac.style.display = 'none'; return; }
   ac.innerHTML = [
     ...filtered.map(tg => `
       <div class="tags-autocomplete-item" onclick="selectCharTag('${tg.id}')">
-        <span class="dot" style="background:${tg.color}"></span>${esc(tg.name)}
+        <span class="dot" style="background:${tg.color}"></span>${esc(characterTagLabel(tg))}
       </div>`),
     showCreate ? `
       <div class="tags-autocomplete-item" data-create-tag="${esc(val.trim())}">
@@ -170,19 +193,18 @@ function onCharTagInput(val) {
 }
 
 async function selectCharTag(tagId) {
+  if (!isUniverseGM()) return;
   const tg = allTags.find(x => x.id === tagId);
   if (!tg || !editingTagCharId) return;
   const charId = editingTagCharId;
-  if (!(charTagMap[charId] || []).includes(tg.id)) {
-    if (!charTagMap[charId]) charTagMap[charId] = [];
-    charTagMap[charId].push(tg.id);
+  if (!(manualCharTagMap[charId] || []).includes(tg.id)) {
     const { error } = await sb.from('character_tags')
-      .insert({ user_id: currentUser.id, character_id: charId, tag_id: tg.id, universe_id: currentUniverse.id });
+      .insert({ character_id: charId, tag_id: tg.id, universe_id: currentUniverse.id, source: 'manual' });
     if (error) {
-      charTagMap[charId] = charTagMap[charId].filter(id => id !== tg.id);
       showToast(t('toast_tag_add_error'));
       return;
     }
+    await loadTagsFromDB();
     renderCharTagChips(charId);
     renderRosterFilters();
     renderList();
@@ -192,6 +214,7 @@ async function selectCharTag(tagId) {
 }
 
 function onCharTagKeydown(e) {
+  if (!isUniverseGM()) return;
   if (e.key === 'Enter' || e.key === ',') {
     e.preventDefault();
     const ac = document.getElementById('char-tag-autocomplete');

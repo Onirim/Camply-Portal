@@ -625,6 +625,7 @@
   padding: 0;
   border-radius: 50%;
 }
+.map-area-color-swatch.light { border-color: var(--border2); }
 .map-area-opacity-field label { display: flex; justify-content: space-between; }
 .map-area-opacity-field input[type="range"] { accent-color: var(--accent); padding: 0; }
 .map-area-delete-btn { margin-right: auto; color: var(--danger, #e06a6a); }

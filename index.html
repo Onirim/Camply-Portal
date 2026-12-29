@@ -17,10 +17,10 @@
 <link rel="manifest" href="site.webmanifest">
 <title>Camply Portal - TTRPG Campaign Manager</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="styles.css?v=2026.08.12.2" />
+<link rel="stylesheet" href="styles.css?v=2026.12.27.2" />
 <link rel="stylesheet" href="generic-editor.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="chronicles.css?v=2026.08.12.2" />
-<link rel="stylesheet" href="documents.css?v=2026.08.12.2" />
+<link rel="stylesheet" href="documents.css?v=2026.12.27.1" />
 <link rel="stylesheet" href="campaigns.css?v=2026.08.12.2" />
 <link rel="stylesheet" href="assistant.css?v=2026.12.24.8" />
 <link rel="stylesheet" href="map.css?v=2026.12.12.2" />
@@ -1108,6 +1108,19 @@
               <span class="pub-toggle-label" data-i18n="doc_editor_write_share_help">Lecteurs peuvent éditer</span>
             </label>
           </div>
+          <div class="doc-ai-context-option" id="doc-ai-context-row" style="display:none">
+            <div class="doc-public-row">
+              <label data-i18n="doc_editor_ai_context">Contexte de l'assistant IA</label>
+              <label class="pub-toggle" style="--toggle-color:var(--sup)">
+                <input type="checkbox" id="doc-f-ai-context" onchange="updateDocForm()">
+                <span class="pub-toggle-track"><span class="pub-toggle-dot"></span></span>
+                <span class="pub-toggle-label" data-i18n="doc_editor_ai_context_toggle">Inclure dans l'assistant IA</span>
+              </label>
+            </div>
+            <div class="doc-ai-context-hint" id="doc-ai-context-hint" data-i18n="doc_ai_context_enabled_hint">
+              Ce document peut servir de source à l'assistant IA.
+            </div>
+          </div>
         </div>
         <div class="doc-md-hint">
           <strong data-i18n="doc_md_hint_title"># Titre</strong> &nbsp;
@@ -1590,6 +1603,13 @@
             <div class="map-modal-field">
               <label data-i18n="map_area_stroke_color">Bordure</label>
               <div id="map-area-stroke-swatches" class="map-color-swatches map-area-color-swatches"></div>
+              <label for="map-area-stroke-style" data-i18n="map_area_stroke_style">Type de bordure</label>
+              <select id="map-area-stroke-style" onchange="_renderMapAreas()">
+                <option value="none" data-i18n="map_area_stroke_invisible">Invisible</option>
+                <option value="dotted" data-i18n="map_area_stroke_dotted">Pointillé</option>
+                <option value="dashed" data-i18n="map_area_stroke_dashed">En tirets</option>
+                <option value="solid" data-i18n="map_area_stroke_solid">Trait continu</option>
+              </select>
             </div>
           </div>
           <div class="map-modal-field map-area-opacity-field">
@@ -1904,32 +1924,32 @@
 </div>
 
 
-<script src="i18n.js?v=2026.12.24.2"></script>
+<script src="i18n.js?v=2026.12.27.1"></script>
 <script src="supabase-client.js?v=2026.08.12.2"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="game-system.js?v=2026.08.12.2"></script>
+<script src="game-system.js?v=2026.12.27.2"></script>
 <script src="unread-markers.js?v=2026.08.12.2"></script>
 <script src="chronicles.js?v=2026.08.12.2"></script>
-<script src="documents.js?v=2026.08.12.2"></script>
+<script src="documents.js?v=2026.12.27.1"></script>
 <script src="campaigns.js?v=2026.08.12.2"></script>
-<script src="tags.js?v=2026.08.12.2"></script>
+<script src="tags.js?v=2026.12.24.11"></script>
 <script src="editor.js?v=2026.08.12.2"></script>
 <script src="reorder.js?v=2026.08.12.2"></script>
-<script src="transfert.js?v=2026.08.12.2"></script>
+<script src="transfert.js?v=2026.12.24.11"></script>
 <script src="invites.js?v=2026.08.12.2"></script>
 <script src="map-config.js?v=2026.08.12.2"></script>
 <script src="map-shapes.js?v=2026.08.12.2"></script>
 <script src="map.js?v=2026.12.12.3"></script>
 <script src="map-admin.js?v=2026.08.12.2"></script>
-<script src="export.js?v=2026.12.12.2"></script>
+<script src="export.js?v=2026.12.24.11"></script>
 <script src="universe-pause.js?v=2026.08.12.2"></script>
 <script src="legal.js?v=2026.08.12.2"></script>
 <script src="whatsnew.js?v=2026.08.12.2"></script>
 <script src="siteinfo.js?v=2026.08.12.2"></script>
 <script src="admin-panel.js?v=2026.12.24.5"></script>
 <script src="universe-search.js?v=2026.08.12.2"></script>
-<script src="assistant.js?v=2026.12.24.11"></script>
-<script src="scripts.js?v=2026.12.24.10"></script>
+<script src="assistant.js?v=2026.12.27.1"></script>
+<script src="scripts.js?v=2026.12.27.2"></script>
   <div id="transfer-modal">
   <div id="transfer-modal-panel"></div>
 </div>
