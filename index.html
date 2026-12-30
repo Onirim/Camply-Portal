@@ -454,8 +454,19 @@
         </p>
         <div class="admin-ai-form">
           <label for="admin-ai-model" data-i18n="admin_ai_model_label">Modèle Mistral</label>
-          <input id="admin-ai-model" type="text" autocomplete="off" value="mistral-small-latest"
-            data-i18n="admin_ai_model_ph" data-i18n-attr="placeholder" placeholder="mistral-small-latest">
+          <select id="admin-ai-model" onchange="adminPanel.updateReasoningEffortState()">
+            <option value="mistral-small-latest">mistral-small-latest</option>
+            <option value="mistral-5-nano">mistral-5-nano</option>
+            <option value="mistral-5-flash">mistral-5-flash</option>
+          </select>
+          <label for="admin-ai-reasoning-effort" data-i18n="admin_ai_reasoning_label">Effort de raisonnement (modèles Mistral 5)</label>
+          <select id="admin-ai-reasoning-effort">
+            <option value="" data-i18n="admin_ai_reasoning_default">Défaut serveur</option>
+            <option value="low" data-i18n="admin_ai_reasoning_low">Faible (low)</option>
+            <option value="high" data-i18n="admin_ai_reasoning_high">Élevé (high)</option>
+            <option value="max" data-i18n="admin_ai_reasoning_max">Maximum (max)</option>
+          </select>
+          <p class="admin-ai-hint" data-i18n="admin_ai_reasoning_hint">Pour mistral-5-flash et mistral-5-nano, l’API refuse le paramètre temperature : il est omis et cet effort contrôle le raisonnement. Sans effet sur les autres modèles.</p>
           <label for="admin-ai-api-key" data-i18n="admin_ai_key_label">Clé API Mistral</label>
           <input id="admin-ai-api-key" type="password" autocomplete="new-password" spellcheck="false"
             data-i18n="admin_ai_key_ph" data-i18n-attr="placeholder" placeholder="Laisser vide pour conserver la clé actuelle">

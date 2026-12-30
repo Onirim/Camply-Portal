@@ -110,6 +110,13 @@ Deno.serve(async (request: Request) => {
     }
 
     const model = String(runtime.model || 'mistral-small-latest');
+    const reasoningEffort = typeof runtime.reasoning_effort === 'string'
+      ? runtime.reasoning_effort.trim()
+      : '';
+    // Les modèles Mistral 5 (flash, nano) refusent tout temperature différent de 1.0 :
+    // l'API renvoie une erreur 400. Pour eux, temperature est omis et l'effort de
+    // raisonnement se règle via reasoning_effort (configurable dans le panneau admin).
+    const isMistral5 = /^mistral-5/i.test(model);
     const configuredSystemPrompt = typeof runtime.system_prompt === 'string'
       ? runtime.system_prompt.trim()
       : '';
@@ -138,10 +145,19 @@ Deno.serve(async (request: Request) => {
       body: JSON.stringify({
         model,
         messages: mistralMessages,
-        temperature: 0.6,
-        // 700 puis 1 600 tokens tronquaient les réponses structurées; le plafond augmente
-        // la marge tout en laissant Mistral s'arrêter naturellement avant.
-        max_tokens: 4096,
+        ...(isMistral5
+          ? {
+              ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+              // max_tokens est omis pour les modèles à raisonnement : il inclut les
+              // tokens de raisonnement et tronquait les réponses. Sans lui, le modèle
+              // génère jusqu'à son arrêt naturel (ou la fin de sa fenêtre de contexte).
+            }
+          : {
+              temperature: 0.6,
+              // 700 puis 1 600 tokens tronquaient les réponses structurées; le plafond
+              // augmente la marge tout en laissant Mistral s'arrêter naturellement avant.
+              max_tokens: 4096,
+            }),
         stream: false,
       }),
       signal: AbortSignal.timeout(60000),

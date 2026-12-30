@@ -95,6 +95,12 @@ Object.assign(TRANSLATIONS.fr, {
   admin_ai_saved:            'Configuration Mistral enregistrée.',
   admin_ai_cleared:          'Clé Mistral retirée.',
   admin_ai_confirm_clear:    'Retirer la clé Mistral ? Les assistants ne pourront plus répondre.',
+  admin_ai_reasoning_label:  'Effort de raisonnement (modèles Mistral 5)',
+  admin_ai_reasoning_default: 'Défaut serveur',
+  admin_ai_reasoning_low:    'Faible (low)',
+  admin_ai_reasoning_high:   'Élevé (high)',
+  admin_ai_reasoning_max:    'Maximum (max)',
+  admin_ai_reasoning_hint:   'Pour mistral-5-flash et mistral-5-nano, l’API refuse le paramètre temperature : il est omis et cet effort contrôle le raisonnement. Sans effet sur les autres modèles.',
   admin_tab_users:           'Utilisateurs',
   admin_tab_universes:       'Univers',
   admin_tab_content:         'Contenu du site',
@@ -202,6 +208,12 @@ Object.assign(TRANSLATIONS.en, {
   admin_ai_saved:            'Mistral configuration saved.',
   admin_ai_cleared:          'Mistral key removed.',
   admin_ai_confirm_clear:    'Remove the Mistral key? Assistants will no longer respond.',
+  admin_ai_reasoning_label:  'Reasoning effort (Mistral 5 models)',
+  admin_ai_reasoning_default: 'Server default',
+  admin_ai_reasoning_low:    'Low (low)',
+  admin_ai_reasoning_high:   'High (high)',
+  admin_ai_reasoning_max:    'Maximum (max)',
+  admin_ai_reasoning_hint:   'For mistral-5-flash and mistral-5-nano, the API rejects the temperature parameter: it is omitted and this effort controls reasoning. No effect on other models.',
   admin_tab_users:           'Users',
   admin_tab_universes:       'Universes',
   admin_tab_content:         'Site content',
@@ -741,16 +753,33 @@ const adminPanel = {
     const modelInput = document.getElementById('admin-ai-model');
     const keyInput = document.getElementById('admin-ai-api-key');
     const promptInput = document.getElementById('admin-ai-system-prompt');
+    const effortSelect = document.getElementById('admin-ai-reasoning-effort');
     const status = document.getElementById('admin-ai-status');
-    if (modelInput) modelInput.value = config?.model || 'mistral-small-latest';
+    if (modelInput) {
+      const model = config?.model || 'mistral-small-latest';
+      // Conserve les éventuels modèles hors liste déjà enregistrés en base.
+      if (![...modelInput.options].some((option) => option.value === model)) {
+        modelInput.add(new Option(model, model));
+      }
+      modelInput.value = model;
+    }
     if (keyInput) keyInput.value = '';
     if (promptInput && !preservePrompt) promptInput.value = config?.system_prompt || '';
+    if (effortSelect) effortSelect.value = config?.reasoning_effort || '';
+    this.updateReasoningEffortState();
     if (status) {
       status.textContent = config?.configured
         ? ti('admin_ai_configured', { model: config.model || 'mistral-small-latest' })
         : t('admin_ai_missing');
       status.classList.toggle('error', !config?.configured);
     }
+  },
+
+  // Le sélecteur d'effort de raisonnement ne concerne que les modèles Mistral 5.
+  updateReasoningEffortState() {
+    const modelInput = document.getElementById('admin-ai-model');
+    const effortSelect = document.getElementById('admin-ai-reasoning-effort');
+    if (effortSelect) effortSelect.disabled = !/^mistral-5/i.test(modelInput?.value || '');
   },
 
   _renderAIUsage(usage) {
@@ -784,6 +813,7 @@ const adminPanel = {
   async saveAIConfig(clearKey = false) {
     const model = document.getElementById('admin-ai-model')?.value.trim() || '';
     const apiKey = document.getElementById('admin-ai-api-key')?.value.trim() || '';
+    const reasoningEffort = document.getElementById('admin-ai-reasoning-effort')?.value || '';
     if (!model) { showToast(t('admin_ai_missing_model')); return; }
     if (clearKey && !confirm(t('admin_ai_confirm_clear'))) return;
 
@@ -793,6 +823,7 @@ const adminPanel = {
       p_model: model,
       p_api_key: apiKey || null,
       p_clear_api_key: !!clearKey,
+      p_reasoning_effort: reasoningEffort,
     });
     if (error) {
       if (status) { status.textContent = error.message || t('admin_load_error'); status.classList.add('error'); }
