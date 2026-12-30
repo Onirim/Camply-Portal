@@ -125,7 +125,7 @@ Deno.serve(async (request: Request) => {
       body: JSON.stringify({
         model,
         messages: mistralMessages,
-        temperature: 0.6,
+        temperature: 0.7,
         // 700 puis 1 600 tokens tronquaient les réponses structurées; le plafond augmente
         // la marge tout en laissant Mistral s'arrêter naturellement avant.
         max_tokens: 4096,
