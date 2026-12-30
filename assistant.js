@@ -79,6 +79,8 @@ const assistant = (() => {
     const full = [title, body].filter(Boolean).join('\n\n').trim();
     if (!full) return;
 
+    const sourceStart = chunks.length;
+    const sourceKey = 'source-' + sourceStart;
     let start = 0;
     while (start < full.length) {
       let end = Math.min(start + 1000, full.length);
@@ -89,9 +91,26 @@ const assistant = (() => {
         else if (wordEnd > start + 500) end = wordEnd;
       }
       const content = full.slice(start, end).trim();
-      if (content) chunks.push({ title, kind, content, normalized: normalize(content) });
+      if (content) {
+        chunks.push({
+          title,
+          kind,
+          content,
+          // Chaque fragment doit pouvoir être retrouvé par le titre de sa source,
+          // même si la question ne contient pas de mot présent dans sa suite.
+          normalized: normalize([title, content].filter(Boolean).join('\n\n')),
+          sourceContent: full,
+          sourceKey,
+          chunkIndex: chunks.length - sourceStart,
+        });
+      }
       if (end >= full.length) break;
       start = Math.max(start + 1, end - 100);
+    }
+
+    const chunkCount = chunks.length - sourceStart;
+    for (let index = sourceStart; index < chunks.length; index += 1) {
+      chunks[index].chunkCount = chunkCount;
     }
   }
 
@@ -260,6 +279,38 @@ const assistant = (() => {
       return selected.map(row => row.chunk);
     }
 
+    function withSourceContext(selected) {
+      const expanded = [];
+      const seen = new Set();
+      const sourceOrder = [];
+      const add = chunk => {
+        const key = chunk.sourceKey
+          ? chunk.sourceKey + ':' + chunk.chunkIndex + '/' + chunk.chunkCount
+          : chunk;
+        if (seen.has(key)) return;
+        seen.add(key);
+        expanded.push(chunk);
+      };
+
+      // Une source pertinente doit être envoyée comme un tout : sinon un mot-clé
+      // absent du fragment de continuation peut faire perdre la fin d'une fiche.
+      selected.forEach(chunk => {
+        if (chunk.sourceKey && !sourceOrder.includes(chunk.sourceKey)) {
+          sourceOrder.push(chunk.sourceKey);
+        }
+      });
+      sourceOrder.forEach(sourceKey => {
+        chunks
+          .filter(chunk => chunk.sourceKey === sourceKey)
+          .sort((a, b) => a.chunkIndex - b.chunkIndex)
+          .forEach(add);
+      });
+      selected.forEach(chunk => {
+        if (!chunk.sourceKey) add(chunk);
+      });
+      return expanded;
+    }
+
     const ideaQuery = isScenarioIdeationQuestion(question);
     const normalizedQuestion = normalize(question);
     const termFilter = term => term.length > 2 && !STOP_WORDS.has(term);
@@ -285,7 +336,7 @@ const assistant = (() => {
     if (!terms.length) {
       if (ideaQuery) {
         const fallback = selectBalanced(chunks.map((chunk, index) => ({ chunk, index })), true);
-        return formatContext(fallback);
+        return formatContext(withSourceContext(fallback));
       }
       return { context: '', sources: [] };
     }
@@ -324,7 +375,7 @@ const assistant = (() => {
 
     if (ideaQuery) {
       const diverseRows = scored.sort((a, b) => b.score - a.score || a.index - b.index);
-      return formatContext(selectBalanced(diverseRows, true));
+      return formatContext(withSourceContext(selectBalanced(diverseRows, true)));
     }
 
     const ranked = scored.filter(row => row.score > 0)
@@ -333,23 +384,30 @@ const assistant = (() => {
     const relevantRows = currentRanked.length ? currentRanked : ranked;
     if (!relevantRows.length) return { context: '', sources: [] };
 
-    return formatContext(selectBalanced(relevantRows));
+    return formatContext(withSourceContext(selectBalanced(relevantRows)));
   }
 
   function formatContext(chunks) {
-    const sourceNumbers = new Map();
+    const groups = new Map();
+    chunks.forEach(chunk => {
+      const key = chunk.sourceKey || chunk.title;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(chunk);
+    });
+
     const sources = [];
     const sections = [];
     let usedChars = 0;
-    for (const chunk of chunks) {
-      const knownNumber = sourceNumbers.get(chunk.title);
-      const number = knownNumber || sources.length + 1;
-      const section = '[' + number + '] ' + chunk.content;
+    for (const groupChunks of groups.values()) {
+      const first = groupChunks[0];
+      const content = first.sourceContent ||
+        groupChunks.map(chunk => chunk.content).join('\n\n---\n\n');
+      const section = '[' + (sources.length + 1) + '] ' + content;
+      // Ne jamais couper une source en plusieurs sections pour remplir le
+      // budget. La première source pertinente est priorisée ; les autres sont
+      // ajoutées seulement si elles tiennent dans la limite restante.
       if (usedChars + section.length > 7600 && sections.length) continue;
-      if (!knownNumber) {
-        sourceNumbers.set(chunk.title, number);
-        sources.push({ title: chunk.title, kind: chunk.kind });
-      }
+      sources.push({ title: first.title, kind: first.kind });
       sections.push(section);
       usedChars += section.length;
     }
