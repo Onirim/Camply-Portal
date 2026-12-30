@@ -171,3 +171,5 @@
 .admin-ai-form textarea { min-height: 240px; resize: vertical; font-family: var(--font-mono); line-height: 1.55; }
 .admin-ai-status { min-height: 18px; color: var(--text3); font-size: 11px; }
 .admin-ai-status.error { color: rgb(224, 85, 85); }
+
+.admin-cell-mono { font-family: var(--font-mono); font-weight: 700; color: var(--text); white-space: nowrap; }

@@ -96,6 +96,19 @@ Deno.serve(async (request: Request) => {
       return reply({ ok: false, status: 503, data: { error: { message: 'Le service Mistral n’est pas encore configuré par l’administration.' } } });
     }
 
+    // Journalise la requête pour les statistiques d'utilisation du panneau admin.
+    // Appel avec le JWT de l'appelant : record_ai_assistant_usage() attribue la
+    // ligne à auth.uid() et revérifie que l'appelant est MJ/propriétaire.
+    // Best-effort : un échec de journalisation ne doit jamais bloquer la réponse.
+    try {
+      await rpc('record_ai_assistant_usage', { p_universe_id: universeId }, {
+        apikey: publishableKey,
+        Authorization: userAuthorization,
+      });
+    } catch (usageError) {
+      console.warn('record_ai_assistant_usage:', usageError);
+    }
+
     const model = String(runtime.model || 'mistral-small-latest');
     const configuredSystemPrompt = typeof runtime.system_prompt === 'string'
       ? runtime.system_prompt.trim()

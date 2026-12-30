@@ -108,6 +108,12 @@ Object.assign(TRANSLATIONS.fr, {
   admin_ai_prompt_missing:   'Les consignes système ne peuvent pas être vides.',
   admin_ai_prompt_too_long:  'Les consignes système sont limitées à 12 000 caractères.',
   admin_ai_prompt_saved:     'Consignes système enregistrées.',
+  admin_ai_usage_title:      'Utilisation de l’assistant',
+  admin_ai_usage_total:      '${count} requête(s) au total',
+  admin_ai_usage_empty:      'Aucune requête enregistrée pour le moment.',
+  admin_th_rank:             '#',
+  admin_th_requests:         'Requêtes',
+  admin_th_last_used:        'Dernière utilisation',
 });
 
 Object.assign(TRANSLATIONS.en, {
@@ -207,6 +213,12 @@ Object.assign(TRANSLATIONS.en, {
   admin_ai_prompt_missing:   'System instructions cannot be empty.',
   admin_ai_prompt_too_long:  'System instructions are limited to 12,000 characters.',
   admin_ai_prompt_saved:     'System instructions saved.',
+  admin_ai_usage_title:      'Assistant usage',
+  admin_ai_usage_total:      '${count} request(s) in total',
+  admin_ai_usage_empty:      'No request recorded yet.',
+  admin_th_rank:             '#',
+  admin_th_requests:         'Requests',
+  admin_th_last_used:        'Last used',
 });
 
 const adminPanel = {
@@ -297,12 +309,13 @@ const adminPanel = {
     const pauseRes = await sb.rpc('admin_pause_stale_universes');
     if (pauseRes.error) console.error('admin_pause_stale_universes:', pauseRes.error);
 
-    const [statsRes, usersRes, universesRes, newsRes, aiConfigRes] = await Promise.all([
+    const [statsRes, usersRes, universesRes, newsRes, aiConfigRes, aiUsageRes] = await Promise.all([
       sb.rpc('admin_get_stats'),
       sb.rpc('admin_list_users'),
       sb.rpc('admin_list_universes'),
       sb.rpc('admin_list_news'),
       sb.rpc('admin_get_mistral_ai_config'),
+      sb.rpc('admin_get_ai_assistant_usage', { p_limit: 5 }),
     ]);
 
     if (statsRes.error) {
@@ -328,6 +341,13 @@ const adminPanel = {
     } else {
       this._aiConfig = aiConfigRes.data || null;
       this._renderAIConfig(this._aiConfig);
+    }
+
+    if (aiUsageRes.error) {
+      console.error('admin_get_ai_assistant_usage:', aiUsageRes.error);
+      this._renderAIUsage(null);
+    } else {
+      this._renderAIUsage(aiUsageRes.data);
     }
 
     await siteinfo.adminLoad();
@@ -727,6 +747,27 @@ const adminPanel = {
         : t('admin_ai_missing');
       status.classList.toggle('error', !config?.configured);
     }
+  },
+
+  _renderAIUsage(usage) {
+
+    const totalEl = document.getElementById('admin-ai-usage-total');
+    const tbody = document.getElementById('admin-ai-usage-tbody');
+    if (!totalEl || !tbody) return;
+
+    const top = Array.isArray(usage?.top_users) ? usage.top_users : [];
+    totalEl.textContent = ti('admin_ai_usage_total', { count: usage?.total_requests ?? 0 });
+
+    tbody.innerHTML = top.length ? top.map((u, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td>
+          <div class="admin-cell-title">${esc(u.username || '—')}</div>
+          <div class="admin-cell-sub">${esc(u.email || '')}</div>
+        </td>
+        <td class="admin-cell-mono">${u.requests}</td>
+        <td>${esc(this.formatDateTime(u.last_used_at))}</td>
+      </tr>`).join('') : `<tr><td colspan="4" class="admin-empty-row" data-i18n="admin_ai_usage_empty">Aucune requête enregistrée pour le moment.</td></tr>`;
   },
 
   async saveAIConfig(clearKey = false) {
