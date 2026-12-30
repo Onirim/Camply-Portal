@@ -21,6 +21,11 @@ const assistant = (() => {
     'propose proposer idée idées scenario scénarios aide aide moi peux peut comment est sont faire dans univers campagne donne donner give idea ideas suggestions suggest brainstorm'
   ).split(/\s+/).map(normalize));
 
+  const FOLLOW_UP_WORDS = new Set((
+    'et aussi alors donc ainsi ensuite encore lui elle il eux celui celle ceux celles ca ce cette ces ' +
+    'lequel laquelle lesquels lesquelles'
+  ).split(/\s+/).map(normalize));
+
   function normalize(value) {
     return String(value || '')
       .normalize('NFD')
@@ -193,7 +198,7 @@ const assistant = (() => {
     return chunks;
   }
 
-  function retrieve(chunks, question, recentQuestions) {
+  function retrieve(chunks, question, previousQuestion = '') {
     const maxChunks = 7;
     function selectBalanced(rows, rotate = false) {
       const selected = [];
@@ -256,14 +261,33 @@ const assistant = (() => {
     }
 
     const ideaQuery = isScenarioIdeationQuestion(question);
-    const queryText = [ideaQuery ? '' : recentQuestions.join(' '), question].filter(Boolean).join(' ');
+    const normalizedQuestion = normalize(question);
+    const termFilter = term => term.length > 2 && !STOP_WORDS.has(term);
+    const currentTerms = [...new Set(normalizedQuestion.split(' ').filter(termFilter))];
+    const currentTermSet = new Set(currentTerms);
+    const isFollowUp = Boolean(previousQuestion) && normalizedQuestion.split(' ')
+      .some(word => FOLLOW_UP_WORDS.has(word));
+    const previousTerms = isFollowUp
+      ? [...new Set(normalize(previousQuestion).split(' ').filter(termFilter))]
+      : [];
+    const termWeights = new Map();
+    // La question courante compte double. Le contexte d'une question de suivi
+    // sert à résoudre ses références, pas à remplacer son sujet.
+    currentTerms.forEach(term => termWeights.set(term, 2));
+    previousTerms.forEach(term => {
+      if (!termWeights.has(term)) termWeights.set(term, 0.5);
+    });
+    const terms = [...termWeights.keys()];
+    const queryText = isFollowUp ? [previousQuestion, question].filter(Boolean).join(' ') : question;
     const query = normalize(queryText);
-    const terms = [...new Set(query.split(' ').filter(term => term.length > 2 && !STOP_WORDS.has(term)))];
     if (!chunks.length) return { context: '', sources: [] };
 
     if (!terms.length) {
-      const fallback = selectBalanced(chunks.map((chunk, index) => ({ chunk, index })), true);
-      return formatContext(fallback);
+      if (ideaQuery) {
+        const fallback = selectBalanced(chunks.map((chunk, index) => ({ chunk, index })), true);
+        return formatContext(fallback);
+      }
+      return { context: '', sources: [] };
     }
 
     const documentFrequency = new Map();
@@ -276,6 +300,7 @@ const assistant = (() => {
 
     const scored = chunks.map((chunk, index) => {
       let score = 0;
+      let currentScore = 0;
       terms.forEach(term => {
         const haystack = ' ' + chunk.normalized + ' ';
         const needle = ' ' + term + ' ';
@@ -288,11 +313,13 @@ const assistant = (() => {
         if (count) {
           const frequency = documentFrequency.get(term) || 1;
           const inverseFrequency = Math.log(1 + (chunks.length + 1) / (frequency + 1));
-          score += (1 + Math.log(count)) * inverseFrequency;
+          const contribution = (termWeights.get(term) || 1) * (1 + Math.log(count)) * inverseFrequency;
+          score += contribution;
+          if (currentTermSet.has(term)) currentScore += contribution;
         }
       });
       if (query && chunk.normalized.includes(query)) score += 4;
-      return { chunk, index, score };
+      return { chunk, index, score, currentScore };
     });
 
     if (ideaQuery) {
@@ -302,11 +329,11 @@ const assistant = (() => {
 
     const ranked = scored.filter(row => row.score > 0)
       .sort((a, b) => b.score - a.score || a.index - b.index);
+    const currentRanked = ranked.filter(row => row.currentScore > 0);
+    const relevantRows = currentRanked.length ? currentRanked : ranked;
+    if (!relevantRows.length) return { context: '', sources: [] };
 
-    const selected = selectBalanced(ranked.length
-      ? ranked
-      : chunks.map((chunk, index) => ({ chunk, index })), !ranked.length);
-    return formatContext(selected);
+    return formatContext(selectBalanced(relevantRows));
   }
 
   function formatContext(chunks) {
@@ -570,17 +597,21 @@ const assistant = (() => {
       const accessibleSecrets = await loadAccessibleCharacterSecrets(modelData.allChars);
       if (requestGeneration !== state.generation) return;
       const corpus = buildCorpus(modelData, campaign, accessibleSecrets);
-      const recentQuestions = state.conversation
+      const previousQuestions = state.conversation
         .filter(item => item.role === 'user')
-        .slice(-4, -1)
+        .slice(-2, -1)
         .map(item => item.content);
-      const retrieved = retrieve(corpus, question, recentQuestions);
-      const contextText = retrieved.context || t('assistant_no_context');
-      const contextPrompt = [
-        t('assistant_context_label'),
-        contextText,
-      ].join('\n');
-      const history = state.conversation.slice(-8).map(item => ({
+      const retrieved = retrieve(corpus, question, previousQuestions[0] || '');
+      const contextSection = retrieved.context
+        ? [t('assistant_context_label'), retrieved.context].join('\n')
+        : t('assistant_no_context');
+      const currentPrompt = [
+        contextSection,
+        '---',
+        t('assistant_current_question_label'),
+        question,
+      ].join('\n\n');
+      const history = state.conversation.slice(0, -1).slice(-7).map(item => ({
         role: item.role,
         content: item.content,
       }));
@@ -594,7 +625,7 @@ const assistant = (() => {
         result = await sb.functions.invoke('camply-assistant-proxy', {
           body: {
             universe_id: currentUniverse?.id,
-            messages: [{ role: 'system', content: contextPrompt }, ...history],
+            messages: [...history, { role: 'user', content: currentPrompt }],
           },
           signal: controller.signal,
         });
