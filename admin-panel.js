@@ -114,6 +114,8 @@ Object.assign(TRANSLATIONS.fr, {
   admin_th_rank:             '#',
   admin_th_requests:         'Requêtes',
   admin_th_last_used:        'Dernière utilisation',
+  admin_card_ai_30d:         'Assistant IA (30 j)',
+  admin_ai_30d_total:        '${total} requête(s) au total',
 });
 
 Object.assign(TRANSLATIONS.en, {
@@ -219,6 +221,8 @@ Object.assign(TRANSLATIONS.en, {
   admin_th_rank:             '#',
   admin_th_requests:         'Requests',
   admin_th_last_used:        'Last used',
+  admin_card_ai_30d:         'AI assistant (30 days)',
+  admin_ai_30d_total:        '${total} request(s) in total',
 });
 
 const adminPanel = {
@@ -753,6 +757,13 @@ const adminPanel = {
 
     const totalEl = document.getElementById('admin-ai-usage-total');
     const tbody = document.getElementById('admin-ai-usage-tbody');
+
+    // KPI « requêtes assistant sur 30 jours » de la grille d'indicateurs.
+    const kpiValue = document.getElementById('admin-ai-30d-value');
+    const kpiBreakdown = document.getElementById('admin-ai-30d-breakdown');
+    if (kpiValue) kpiValue.textContent = usage ? (usage.requests_30d ?? 0) : '—';
+    if (kpiBreakdown) kpiBreakdown.textContent = usage ? ti('admin_ai_30d_total', { total: usage.total_requests ?? 0 }) : '';
+
     if (!totalEl || !tbody) return;
 
     const top = Array.isArray(usage?.top_users) ? usage.top_users : [];
