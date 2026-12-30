@@ -311,6 +311,12 @@
       </div>
 
       <div class="admin-card">
+        <div class="admin-card-title" data-i18n="admin_card_ai_30d">Assistant IA (30 j)</div>
+        <div class="admin-card-value" id="admin-ai-30d-value">—</div>
+        <div class="admin-card-breakdown" id="admin-ai-30d-breakdown"></div>
+      </div>
+
+      <div class="admin-card">
         <div class="admin-card-title" data-i18n="admin_card_storage">Stockage (fichiers)</div>
         <div class="admin-card-value" id="admin-storage-percent">—</div>
         <div class="admin-card-breakdown" id="admin-storage-value">—</div>
@@ -448,8 +454,19 @@
         </p>
         <div class="admin-ai-form">
           <label for="admin-ai-model" data-i18n="admin_ai_model_label">Modèle Mistral</label>
-          <input id="admin-ai-model" type="text" autocomplete="off" value="mistral-small-latest"
-            data-i18n="admin_ai_model_ph" data-i18n-attr="placeholder" placeholder="mistral-small-latest">
+          <select id="admin-ai-model" onchange="adminPanel.updateReasoningEffortState()">
+            <option value="mistral-small-latest">mistral-small-latest</option>
+            <option value="mistral-5-nano">mistral-5-nano</option>
+            <option value="mistral-5-flash">mistral-5-flash</option>
+          </select>
+          <label for="admin-ai-reasoning-effort" data-i18n="admin_ai_reasoning_label">Effort de raisonnement (modèles Mistral 5)</label>
+          <select id="admin-ai-reasoning-effort">
+            <option value="" data-i18n="admin_ai_reasoning_default">Défaut serveur</option>
+            <option value="low" data-i18n="admin_ai_reasoning_low">Faible (low)</option>
+            <option value="high" data-i18n="admin_ai_reasoning_high">Élevé (high)</option>
+            <option value="max" data-i18n="admin_ai_reasoning_max">Maximum (max)</option>
+          </select>
+          <p class="admin-ai-hint" data-i18n="admin_ai_reasoning_hint">Pour mistral-5-flash et mistral-5-nano, l’API refuse le paramètre temperature : il est omis et cet effort contrôle le raisonnement. Sans effet sur les autres modèles.</p>
           <label for="admin-ai-api-key" data-i18n="admin_ai_key_label">Clé API Mistral</label>
           <input id="admin-ai-api-key" type="password" autocomplete="new-password" spellcheck="false"
             data-i18n="admin_ai_key_ph" data-i18n-attr="placeholder" placeholder="Laisser vide pour conserver la clé actuelle">
@@ -470,6 +487,23 @@
           <div class="admin-news-form-actions">
             <button type="button" class="btn-save" onclick="adminPanel.saveAISystemPrompt()" data-i18n="admin_ai_prompt_save_btn">Enregistrer les consignes</button>
           </div>
+        </div>
+      </div>
+      <div class="admin-card admin-card-wide">
+        <div class="admin-card-title" data-i18n="admin_ai_usage_title">Utilisation de l’assistant</div>
+        <div class="admin-card-breakdown" id="admin-ai-usage-total">—</div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th data-i18n="admin_th_rank">#</th>
+                <th data-i18n="admin_th_user">Utilisateur</th>
+                <th data-i18n="admin_th_requests">Requêtes</th>
+                <th data-i18n="admin_th_last_used">Dernière utilisation</th>
+              </tr>
+            </thead>
+            <tbody id="admin-ai-usage-tbody"></tbody>
+          </table>
         </div>
       </div>
       </section>
@@ -1924,7 +1958,7 @@
 </div>
 
 
-<script src="i18n.js?v=2026.12.27.1"></script>
+<script src="i18n.js?v=2026.12.27.2"></script>
 <script src="supabase-client.js?v=2026.08.12.2"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="game-system.js?v=2026.12.27.2"></script>
@@ -1948,7 +1982,7 @@
 <script src="siteinfo.js?v=2026.08.12.2"></script>
 <script src="admin-panel.js?v=2026.12.24.5"></script>
 <script src="universe-search.js?v=2026.08.12.2"></script>
-<script src="assistant.js?v=2026.12.27.1"></script>
+<script src="assistant.js?v=2026.12.27.3"></script>
 <script src="scripts.js?v=2026.12.27.2"></script>
   <div id="transfer-modal">
   <div id="transfer-modal-panel"></div>

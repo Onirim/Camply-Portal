@@ -95,6 +95,12 @@ Object.assign(TRANSLATIONS.fr, {
   admin_ai_saved:            'Configuration Mistral enregistrée.',
   admin_ai_cleared:          'Clé Mistral retirée.',
   admin_ai_confirm_clear:    'Retirer la clé Mistral ? Les assistants ne pourront plus répondre.',
+  admin_ai_reasoning_label:  'Effort de raisonnement (modèles Mistral 5)',
+  admin_ai_reasoning_default: 'Défaut serveur',
+  admin_ai_reasoning_low:    'Faible (low)',
+  admin_ai_reasoning_high:   'Élevé (high)',
+  admin_ai_reasoning_max:    'Maximum (max)',
+  admin_ai_reasoning_hint:   'Pour mistral-5-flash et mistral-5-nano, l’API refuse le paramètre temperature : il est omis et cet effort contrôle le raisonnement. Sans effet sur les autres modèles.',
   admin_tab_users:           'Utilisateurs',
   admin_tab_universes:       'Univers',
   admin_tab_content:         'Contenu du site',
@@ -108,6 +114,14 @@ Object.assign(TRANSLATIONS.fr, {
   admin_ai_prompt_missing:   'Les consignes système ne peuvent pas être vides.',
   admin_ai_prompt_too_long:  'Les consignes système sont limitées à 12 000 caractères.',
   admin_ai_prompt_saved:     'Consignes système enregistrées.',
+  admin_ai_usage_title:      'Utilisation de l’assistant',
+  admin_ai_usage_total:      '${count} requête(s) au total',
+  admin_ai_usage_empty:      'Aucune requête enregistrée pour le moment.',
+  admin_th_rank:             '#',
+  admin_th_requests:         'Requêtes',
+  admin_th_last_used:        'Dernière utilisation',
+  admin_card_ai_30d:         'Assistant IA (30 j)',
+  admin_ai_30d_total:        '${total} requête(s) au total',
 });
 
 Object.assign(TRANSLATIONS.en, {
@@ -194,6 +208,12 @@ Object.assign(TRANSLATIONS.en, {
   admin_ai_saved:            'Mistral configuration saved.',
   admin_ai_cleared:          'Mistral key removed.',
   admin_ai_confirm_clear:    'Remove the Mistral key? Assistants will no longer respond.',
+  admin_ai_reasoning_label:  'Reasoning effort (Mistral 5 models)',
+  admin_ai_reasoning_default: 'Server default',
+  admin_ai_reasoning_low:    'Low (low)',
+  admin_ai_reasoning_high:   'High (high)',
+  admin_ai_reasoning_max:    'Maximum (max)',
+  admin_ai_reasoning_hint:   'For mistral-5-flash and mistral-5-nano, the API rejects the temperature parameter: it is omitted and this effort controls reasoning. No effect on other models.',
   admin_tab_users:           'Users',
   admin_tab_universes:       'Universes',
   admin_tab_content:         'Site content',
@@ -207,6 +227,14 @@ Object.assign(TRANSLATIONS.en, {
   admin_ai_prompt_missing:   'System instructions cannot be empty.',
   admin_ai_prompt_too_long:  'System instructions are limited to 12,000 characters.',
   admin_ai_prompt_saved:     'System instructions saved.',
+  admin_ai_usage_title:      'Assistant usage',
+  admin_ai_usage_total:      '${count} request(s) in total',
+  admin_ai_usage_empty:      'No request recorded yet.',
+  admin_th_rank:             '#',
+  admin_th_requests:         'Requests',
+  admin_th_last_used:        'Last used',
+  admin_card_ai_30d:         'AI assistant (30 days)',
+  admin_ai_30d_total:        '${total} request(s) in total',
 });
 
 const adminPanel = {
@@ -297,12 +325,13 @@ const adminPanel = {
     const pauseRes = await sb.rpc('admin_pause_stale_universes');
     if (pauseRes.error) console.error('admin_pause_stale_universes:', pauseRes.error);
 
-    const [statsRes, usersRes, universesRes, newsRes, aiConfigRes] = await Promise.all([
+    const [statsRes, usersRes, universesRes, newsRes, aiConfigRes, aiUsageRes] = await Promise.all([
       sb.rpc('admin_get_stats'),
       sb.rpc('admin_list_users'),
       sb.rpc('admin_list_universes'),
       sb.rpc('admin_list_news'),
       sb.rpc('admin_get_mistral_ai_config'),
+      sb.rpc('admin_get_ai_assistant_usage', { p_limit: 5 }),
     ]);
 
     if (statsRes.error) {
@@ -328,6 +357,13 @@ const adminPanel = {
     } else {
       this._aiConfig = aiConfigRes.data || null;
       this._renderAIConfig(this._aiConfig);
+    }
+
+    if (aiUsageRes.error) {
+      console.error('admin_get_ai_assistant_usage:', aiUsageRes.error);
+      this._renderAIUsage(null);
+    } else {
+      this._renderAIUsage(aiUsageRes.data);
     }
 
     await siteinfo.adminLoad();
@@ -717,10 +753,20 @@ const adminPanel = {
     const modelInput = document.getElementById('admin-ai-model');
     const keyInput = document.getElementById('admin-ai-api-key');
     const promptInput = document.getElementById('admin-ai-system-prompt');
+    const effortSelect = document.getElementById('admin-ai-reasoning-effort');
     const status = document.getElementById('admin-ai-status');
-    if (modelInput) modelInput.value = config?.model || 'mistral-small-latest';
+    if (modelInput) {
+      const model = config?.model || 'mistral-small-latest';
+      // Conserve les éventuels modèles hors liste déjà enregistrés en base.
+      if (![...modelInput.options].some((option) => option.value === model)) {
+        modelInput.add(new Option(model, model));
+      }
+      modelInput.value = model;
+    }
     if (keyInput) keyInput.value = '';
     if (promptInput && !preservePrompt) promptInput.value = config?.system_prompt || '';
+    if (effortSelect) effortSelect.value = config?.reasoning_effort || '';
+    this.updateReasoningEffortState();
     if (status) {
       status.textContent = config?.configured
         ? ti('admin_ai_configured', { model: config.model || 'mistral-small-latest' })
@@ -729,9 +775,45 @@ const adminPanel = {
     }
   },
 
+  // Le sélecteur d'effort de raisonnement ne concerne que les modèles Mistral 5.
+  updateReasoningEffortState() {
+    const modelInput = document.getElementById('admin-ai-model');
+    const effortSelect = document.getElementById('admin-ai-reasoning-effort');
+    if (effortSelect) effortSelect.disabled = !/^mistral-5/i.test(modelInput?.value || '');
+  },
+
+  _renderAIUsage(usage) {
+
+    const totalEl = document.getElementById('admin-ai-usage-total');
+    const tbody = document.getElementById('admin-ai-usage-tbody');
+
+    // KPI « requêtes assistant sur 30 jours » de la grille d'indicateurs.
+    const kpiValue = document.getElementById('admin-ai-30d-value');
+    const kpiBreakdown = document.getElementById('admin-ai-30d-breakdown');
+    if (kpiValue) kpiValue.textContent = usage ? (usage.requests_30d ?? 0) : '—';
+    if (kpiBreakdown) kpiBreakdown.textContent = usage ? ti('admin_ai_30d_total', { total: usage.total_requests ?? 0 }) : '';
+
+    if (!totalEl || !tbody) return;
+
+    const top = Array.isArray(usage?.top_users) ? usage.top_users : [];
+    totalEl.textContent = ti('admin_ai_usage_total', { count: usage?.total_requests ?? 0 });
+
+    tbody.innerHTML = top.length ? top.map((u, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td>
+          <div class="admin-cell-title">${esc(u.username || '—')}</div>
+          <div class="admin-cell-sub">${esc(u.email || '')}</div>
+        </td>
+        <td class="admin-cell-mono">${u.requests}</td>
+        <td>${esc(this.formatDateTime(u.last_used_at))}</td>
+      </tr>`).join('') : `<tr><td colspan="4" class="admin-empty-row" data-i18n="admin_ai_usage_empty">Aucune requête enregistrée pour le moment.</td></tr>`;
+  },
+
   async saveAIConfig(clearKey = false) {
     const model = document.getElementById('admin-ai-model')?.value.trim() || '';
     const apiKey = document.getElementById('admin-ai-api-key')?.value.trim() || '';
+    const reasoningEffort = document.getElementById('admin-ai-reasoning-effort')?.value || '';
     if (!model) { showToast(t('admin_ai_missing_model')); return; }
     if (clearKey && !confirm(t('admin_ai_confirm_clear'))) return;
 
@@ -741,6 +823,7 @@ const adminPanel = {
       p_model: model,
       p_api_key: apiKey || null,
       p_clear_api_key: !!clearKey,
+      p_reasoning_effort: reasoningEffort,
     });
     if (error) {
       if (status) { status.textContent = error.message || t('admin_load_error'); status.classList.add('error'); }
