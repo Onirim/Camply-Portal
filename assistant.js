@@ -629,7 +629,7 @@ const assistant = (() => {
     const input = document.getElementById('assistant-question');
     const question = (input?.value || '').trim();
     if (!question) return;
-    if (question.length > 3000) {
+    if (question.length > 10000) {
       setStatus(t('assistant_question_too_long'), true);
       return;
     }
